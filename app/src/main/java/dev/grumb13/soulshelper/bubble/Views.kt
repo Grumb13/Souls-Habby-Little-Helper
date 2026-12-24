@@ -1,0 +1,320 @@
+package dev.grumb13.soulshelper.bubble
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.view.Gravity
+import android.view.View
+import android.view.animation.LinearInterpolator
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import dev.grumb13.soulshelper.R
+import dev.grumb13.soulshelper.Ui
+import dev.grumb13.soulshelper.Ui.dp
+import dev.grumb13.soulshelper.game.Board
+import dev.grumb13.soulshelper.game.BoardGrid
+import dev.grumb13.soulshelper.game.Shape
+import dev.grumb13.soulshelper.game.Suggestion
+import kotlin.math.sin
+
+/** Hovedboblen. Tegnes selv, så tilstandene (hvile, åben, arbejder, kører) kan animeres. */
+class BubbleView(ctx: Context) : View(ctx) {
+    enum class Mode { IDLE, OPEN, BUSY, ACTIVE }
+
+    var mode = Mode.IDLE
+        set(v) { field = v; invalidate(); syncAnim() }
+    var discPx = ctx.dp(52f)
+        set(v) { field = v; requestLayout(); invalidate() }
+    val pad = ctx.dp(8f)
+
+    private val logo = ctx.getDrawable(R.drawable.logo)!!
+    private val cross = ctx.getDrawable(R.drawable.ic_close)!!.mutate().apply { setTint(Color.WHITE) }
+    private val badgeIcon = ctx.getDrawable(R.drawable.ic_lucky)!!.mutate().apply { setTint(0xFF3FE0C5.toInt()) }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var phase = 0f
+    private var anim: ValueAnimator? = null
+
+    override fun onMeasure(w: Int, h: Int) {
+        val s = (discPx + 2 * pad).toInt()
+        setMeasuredDimension(s, s)
+    }
+
+    private fun syncAnim() {
+        val need = mode == Mode.BUSY || mode == Mode.ACTIVE
+        if (need && anim == null) {
+            anim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 2400; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
+                addUpdateListener { phase = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        } else if (!need) { anim?.cancel(); anim = null }
+    }
+
+    override fun onDetachedFromWindow() { anim?.cancel(); anim = null; super.onDetachedFromWindow() }
+
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f; val cy = height / 2f; val r = discPx / 2f
+        val filled = mode != Mode.IDLE
+        p.style = Paint.Style.FILL; p.shader = null
+
+        if (mode == Mode.ACTIVE) {   // åndende ring
+            val k = (sin(phase * 2 * Math.PI) * 0.5 + 0.5).toFloat()
+            p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(1.5f)
+            p.color = Ui.withAlpha(Ui.CYAN, (150 - 100 * k).toInt())
+            c.drawCircle(cx, cy, r + context.dp(3f) + context.dp(3f) * k, p)
+            p.style = Paint.Style.FILL
+        }
+        // Skygge
+        p.color = 0x66000000
+        c.drawCircle(cx, cy + context.dp(2f), r, p)
+        // Skive (alfa nulstilles: en shader arver ellers skyggens gennemsigtighed)
+        p.color = Color.BLACK
+        p.shader = if (filled) LinearGradient(cx - r, cy - r, cx + r, cy + r, Ui.GRAD, null, Shader.TileMode.CLAMP)
+        else RadialGradient(cx - r * 0.3f, cy - r * 0.44f, r * 1.4f, 0xFF2A2850.toInt(), 0xFF121126.toInt(), Shader.TileMode.CLAMP)
+        c.drawCircle(cx, cy, r, p)
+        // Kant
+        p.shader = LinearGradient(cx - r, cy - r, cx + r, cy + r, Ui.GRAD, null, Shader.TileMode.CLAMP)
+        p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(1.5f); p.alpha = 180
+        c.drawCircle(cx, cy, r - context.dp(0.75f), p)
+        p.shader = null; p.alpha = 255; p.style = Paint.Style.FILL
+
+        when (mode) {
+            Mode.IDLE -> { val s = (r * 0.58f).toInt(); logo.setBounds((cx - s).toInt(), (cy - s).toInt(), (cx + s).toInt(), (cy + s).toInt()); logo.draw(c) }
+            Mode.OPEN, Mode.ACTIVE -> { val s = (r * 0.4f).toInt(); cross.setBounds((cx - s).toInt(), (cy - s).toInt(), (cx + s).toInt(), (cy + s).toInt()); cross.draw(c) }
+            Mode.BUSY -> {
+                p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(2.5f); p.strokeCap = Paint.Cap.ROUND
+                val s = r * 0.38f
+                p.color = 0x40FFFFFF; c.drawCircle(cx, cy, s, p)
+                p.color = Color.WHITE; c.drawArc(cx - s, cy - s, cx + s, cy + s, phase * 360f * 3, 100f, false, p)
+                p.style = Paint.Style.FILL
+            }
+        }
+        if (mode == Mode.ACTIVE) {   // lille mærke med værktøjets ikon
+            val br = context.dp(10f); val bx = cx + r * 0.72f; val by = cy + r * 0.72f
+            p.color = Ui.BG; c.drawCircle(bx, by, br + context.dp(2f), p)
+            val s = (br * 0.62f).toInt()
+            badgeIcon.setBounds((bx - s).toInt(), (by - s).toInt(), (bx + s).toInt(), (by + s).toInt()); badgeIcon.draw(c)
+            p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(1f); p.color = 0xCC3FE0C5.toInt()
+            c.drawCircle(bx, by, br - context.dp(0.5f), p)
+            p.style = Paint.Style.FILL
+        }
+    }
+}
+
+/** Det gennemsigtige lag over spillet: kalibreringsmarkører og forslaget, i skærmkoordinater. */
+class MarkView(ctx: Context) : View(ctx) {
+    private var grid: BoardGrid? = null
+    private var ox = 0f
+    private var oy = 0f
+    private var sug: Suggestion? = null
+    private var calibrating = false
+    private var t = 0f
+    private var anim: ValueAnimator? = null
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val loc = IntArray(2)
+
+    fun clear() { grid = null; sug = null; calibrating = false; stopAnim(); invalidate() }
+
+    fun showCalibration(g: BoardGrid, ox: Float, oy: Float) {
+        grid = g; this.ox = ox; this.oy = oy; sug = null; calibrating = true
+        startAnim(1000, false)
+    }
+
+    fun showSuggestion(g: BoardGrid, ox: Float, oy: Float, s: Suggestion?) {
+        grid = g; this.ox = ox; this.oy = oy; sug = s; calibrating = false
+        startAnim(1400, true)
+    }
+
+    private fun startAnim(ms: Long, loop: Boolean) {
+        stopAnim()
+        anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = ms; interpolator = LinearInterpolator()
+            if (loop) repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { t = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    private fun stopAnim() { anim?.cancel(); anim = null }
+    override fun onDetachedFromWindow() { stopAnim(); super.onDetachedFromWindow() }
+
+    override fun onDraw(c: Canvas) {
+        val g = grid ?: return
+        getLocationOnScreen(loc)
+        c.save()
+        c.translate(ox - loc[0], oy - loc[1])
+        if (calibrating) drawCalibration(c, g) else drawSuggestion(c, g)
+        c.restore()
+    }
+
+    private fun drawCalibration(c: Canvas, g: BoardGrid) {
+        val h = g.tileSize / 2
+        // Felterne blinker kort, diagonalt fra øverste venstre hjørne.
+        p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(1.5f)
+        for (r in 0 until Board.N) for (col in 0 until Board.N) {
+            val local = ((t * 1.6f) - (r + col) * 0.06f).coerceIn(0f, 1f)
+            val a = if (local < 0.3f) local / 0.3f else 1f - (local - 0.3f) / 0.7f
+            p.color = Ui.withAlpha(Ui.CYAN, (a * 220).toInt())
+            c.drawRoundRect(g.cx(col) - h, g.cy(r) - h, g.cx(col) + h, g.cy(r) + h, g.tileRadius, g.tileRadius, p)
+        }
+        // Scanlinje
+        val y = g.top + (g.bottom - g.top) * (t / 0.65f).coerceAtMost(1f)
+        p.style = Paint.Style.FILL
+        p.color = Color.BLACK
+        p.shader = LinearGradient(g.left, 0f, g.right, 0f, intArrayOf(0, Ui.CYAN, 0), null, Shader.TileMode.CLAMP)
+        p.alpha = (255 * (1f - t * 0.8f)).toInt()
+        c.drawRect(g.left, y - context.dp(1f), g.right, y + context.dp(1f), p)
+        p.shader = null; p.alpha = 255
+        corners(c, RectF(g.left, g.top, g.right, g.bottom))
+    }
+
+    private fun corners(c: Canvas, b: RectF) {
+        val len = context.dp(18f); val o = context.dp(4f)
+        p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(2.5f); p.strokeCap = Paint.Cap.ROUND; p.color = Ui.CYAN
+        val l = b.left - o; val t0 = b.top - o; val r = b.right + o; val bt = b.bottom + o
+        c.drawLine(l, t0, l + len, t0, p); c.drawLine(l, t0, l, t0 + len, p)
+        c.drawLine(r, t0, r - len, t0, p); c.drawLine(r, t0, r, t0 + len, p)
+        c.drawLine(l, bt, l + len, bt, p); c.drawLine(l, bt, l, bt - len, p)
+        c.drawLine(r, bt, r - len, bt, p); c.drawLine(r, bt, r, bt - len, p)
+    }
+
+    private fun drawSuggestion(c: Canvas, g: BoardGrid) {
+        val s = sug ?: return
+        val h = g.tileSize / 2
+        when (s) {
+            is Suggestion.Place -> {
+                // Felterne der vendes: præcis feltets form (53/55 af afstanden, samme hjørneradius som spillet).
+                for (r in 0 until Board.N) for (col in 0 until Board.N) {
+                    if (s.newCells and Board.bit(r, col) == 0) continue
+                    val x = g.cx(col); val y = g.cy(r)
+                    p.style = Paint.Style.FILL
+                    p.color = Color.BLACK   // fuld alfa, ellers arver shaderen forrige farves gennemsigtighed
+                    p.shader = LinearGradient(x - h, y - h, x + h, y + h, intArrayOf(0x668B5CFF, 0x6633D3EE), null, Shader.TileMode.CLAMP)
+                    c.drawRoundRect(x - h, y - h, x + h, y + h, g.tileRadius, g.tileRadius, p)
+                    p.shader = null
+                    p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(2f); p.color = 0xE6AAEBFF.toInt()
+                    val i = p.strokeWidth / 2
+                    c.drawRoundRect(x - h + i, y - h + i, x + h - i, y + h - i, g.tileRadius, g.tileRadius, p)
+                }
+                tapDot(c, g.cx(s.col), g.cy(s.row))
+                if (s.useHold) ring(c, g.refX(191f), g.refY(928f), 17f * g.scale)
+            }
+            is Suggestion.PutInHold -> {
+                p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(2.5f); p.color = Ui.CYAN
+                c.drawRoundRect(g.refX(100f), g.refY(890f), g.refX(175f), g.refY(966f), 14f * g.scale, 14f * g.scale, p)
+                tapDot(c, g.refX(137f), g.refY(928f))
+            }
+            else -> Unit
+        }
+    }
+
+    private fun tapDot(c: Canvas, x: Float, y: Float) {
+        val r = context.dp(9f)
+        p.shader = null; p.style = Paint.Style.FILL
+        p.color = 0x990B0B1A.toInt(); c.drawCircle(x, y, r + context.dp(3f), p)
+        p.color = Color.WHITE; c.drawCircle(x, y, r, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(2f)
+        p.color = Ui.withAlpha(Color.WHITE, ((1f - t) * 255).toInt())
+        c.drawCircle(x, y, r + context.dp(6f) * (0.7f + t), p)
+    }
+
+    private fun ring(c: Canvas, x: Float, y: Float, r: Float) {
+        p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(2.5f); p.color = Ui.CYAN
+        c.drawCircle(x, y, r, p)
+        p.color = Ui.withAlpha(Ui.CYAN, ((1f - t) * 200).toInt())
+        c.drawCircle(x, y, r + context.dp(5f) * t, p)
+    }
+}
+
+/** Forslags-/statuskortet øverst (eller nederst) på skærmen. */
+class HintCard(ctx: Context) : LinearLayout(ctx) {
+    private val tile = FrameLayout(ctx)
+    private val small = Ui.text(ctx, "", 10f, Ui.MUTED, Ui.HEAVY).apply { letterSpacing = 0.08f }
+    private val big = Ui.text(ctx, "", 14f, Ui.ON, Ui.BOLD)
+    private val sub = Ui.text(ctx, "", 12f, Ui.MUTED)
+    private val right = FrameLayout(ctx)
+
+    init {
+        orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = ctx.dp(56)
+        setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8))
+        addView(tile, LayoutParams(ctx.dp(36), ctx.dp(36)))
+        val col = Ui.vertical(ctx)
+        col.addView(small); col.addView(big, Ui.lp().apply { topMargin = ctx.dp(2) }); col.addView(sub, Ui.lp().apply { topMargin = ctx.dp(1) })
+        addView(col, Ui.lp(0, -2, 1f).apply { marginStart = ctx.dp(10); marginEnd = ctx.dp(8) })
+        addView(right, Ui.lp(-2, -2))
+        elevation = ctx.dp(6f)
+    }
+
+    /** [kind]: "spin", "ok", "err", "shape". [action] vises som knap til højre, [gain] som "+N". */
+    fun show(kind: String, label: String, title: String, subtitle: String?, shape: Shape? = null, gain: Int? = null,
+             action: String? = null, onAction: (() -> Unit)? = null) {
+        val err = kind == "err"
+        background = Ui.rounded(context, Ui.PANEL, 18f, if (err) 0x73FF7A8A else Ui.LINE)
+        tile.removeAllViews()
+        tile.background = if (err) Ui.rounded(context, 0x29FF7A8A, 11f) else Ui.gradient(context, 11f)
+        val inner: View = when (kind) {
+            "spin" -> Spinner(context)
+            "err" -> Ui.icon(context, R.drawable.ic_alert, Ui.RED, 22)
+            "shape" -> MiniShape(context, shape)
+            else -> Ui.icon(context, R.drawable.ic_check, Color.WHITE, 18)
+        }
+        tile.addView(inner, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        small.text = label.uppercase()
+        big.text = title
+        sub.text = subtitle ?: ""
+        sub.visibility = if (subtitle == null) View.GONE else View.VISIBLE
+        right.removeAllViews()
+        when {
+            action != null -> right.addView(Ui.button(context, action, "sec", small = true) { onAction?.invoke() })
+            gain != null -> right.addView(GainText(context, "+$gain"))
+        }
+    }
+
+    private class Spinner(ctx: Context) : View(ctx) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = ctx.dp(2.5f) }
+        private var a = 0f
+        private val anim = ValueAnimator.ofFloat(0f, 360f).apply {
+            duration = 800; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
+            addUpdateListener { a = it.animatedValue as Float; invalidate() }
+        }
+        init { layoutParams = FrameLayout.LayoutParams(ctx.dp(20), ctx.dp(20)) }
+        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(context.dp(20), context.dp(20))
+        override fun onAttachedToWindow() { super.onAttachedToWindow(); anim.start() }
+        override fun onDetachedFromWindow() { anim.cancel(); super.onDetachedFromWindow() }
+        override fun onDraw(c: Canvas) {
+            val i = p.strokeWidth; val r = RectF(i, i, width - i, height - i)
+            p.color = 0x40FFFFFF; c.drawOval(r, p)
+            p.color = Color.WHITE; c.drawArc(r, a, 100f, false, p)
+        }
+    }
+
+    private class MiniShape(ctx: Context, private val s: Shape?) : View(ctx) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(context.dp(26), context.dp(26))
+        override fun onDraw(c: Canvas) {
+            val pat = s?.pattern ?: return
+            val rows = pat.maxOf { it.first } + 1; val cols = pat.maxOf { it.second } + 1
+            val cell = context.dp(8f); val step = context.dp(9f)
+            val ox = (width - (cols * step - (step - cell))) / 2f; val oy = (height - (rows * step - (step - cell))) / 2f
+            for ((r, col) in pat) c.drawRoundRect(ox + col * step, oy + r * step, ox + col * step + cell, oy + r * step + cell, context.dp(2f), context.dp(2f), p)
+        }
+    }
+
+    private class GainText(ctx: Context, s: String) : TextView(ctx) {
+        init { text = s; textSize = 15f; typeface = Ui.HEAVY; setPadding(ctx.dp(4), 0, ctx.dp(4), 0) }
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            super.onLayout(changed, l, t, r, b)
+            paint.shader = LinearGradient(0f, 0f, width.toFloat(), 0f, Ui.GRAD, null, Shader.TileMode.CLAMP)
+        }
+    }
+}

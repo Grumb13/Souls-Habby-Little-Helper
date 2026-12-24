@@ -1,0 +1,52 @@
+# Souls Habby Little Helper
+
+A small Android helper for event mini-games in **Souls** by Habby. It shows a floating bubble
+over the game and gives suggestions. It never taps for you.
+
+> Unofficial fan project. Not affiliated with or endorsed by Habby. Use at your own risk.
+
+## Tools
+
+- **Lucky Puzzle**: reads the 5×5 board, the current block and the Hold block from the screen,
+  and suggests the placement that reaches the goal (80 % or the full board) in the fewest
+  placements on average. The suggestion comes from a precomputed table of exact optimal values
+  (`app/src/main/assets/lucky20.bin`, `lucky25.bin`) and uses the Hold block when that is better.
+
+More events will be added over time.
+
+## How it works
+
+- An Android **accessibility service** takes screenshots of the game window and draws hints in an
+  overlay on top of it.
+- It has no gesture permission and never sends taps. The app requests no other permissions.
+- Everything runs on the phone. Nothing is sent anywhere.
+
+## Install
+
+1. Download the APK from [Releases](../../releases) and install it.
+2. Open the app → Settings → turn on the accessibility service.
+   On Android 13+, if the switch is grey: App info → ⋮ → *Allow restricted settings*.
+3. Set battery usage to *Unrestricted* so Android doesn't stop the bubble.
+
+Requires Android 11 or newer.
+
+## Build
+
+Plain Android SDK (no AndroidX), Kotlin, Gradle.
+
+```sh
+./gradlew assembleDebug testDebugUnitTest
+```
+
+Release builds are signed with a key outside the repository:
+
+```sh
+SOULS_KEYSTORE=/path/to/souls-helper.jks SOULS_KEYSTORE_PASSWORD=... ./gradlew assembleRelease
+```
+
+The screen-reading tests use real game screenshots, which are not included in this repository.
+Without them those tests are skipped.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

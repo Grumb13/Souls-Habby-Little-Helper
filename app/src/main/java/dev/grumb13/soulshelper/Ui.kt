@@ -1,0 +1,377 @@
+package dev.grumb13.soulshelper
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ColorFilter
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.RippleDrawable
+import android.os.Build
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.DecelerateInterpolator
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import dev.grumb13.soulshelper.game.Shape
+
+/** Designsystemet fra mockuppen (indigo, violet→blå→cyan), samlet ét sted. */
+object Ui {
+    const val BG = 0xFF0B0B1A.toInt()
+    // Helt uigennemsigtige: selv 4 % gennemsigtighed lader spillets lyse tekst skinne igennem.
+    const val PANEL = 0xFF141428.toInt()
+    const val SHEET = 0xFF101022.toInt()
+    const val CARD = 0x09FFFFFF
+    const val LINE = 0x24A096FF
+    const val ON = 0xFFECEAF8.toInt()
+    const val MUTED = 0xFF9895B5.toInt()
+    const val DIM = 0xFF6B6890.toInt()
+    const val VIOLET = 0xFF8B5CFF.toInt()
+    const val BLUE = 0xFF5B7CFF.toInt()
+    const val CYAN = 0xFF33D3EE.toInt()
+    const val GREEN = 0xFF5FE3A1.toInt()
+    const val AMBER = 0xFFFFC857.toInt()
+    const val RED = 0xFFFF7A8A.toInt()
+    val GRAD = intArrayOf(VIOLET, BLUE, CYAN)
+
+    fun Context.dp(v: Float) = v * resources.displayMetrics.density
+    fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    val BOLD: Typeface = Typeface.create(Typeface.DEFAULT, 700, false)
+    val HEAVY: Typeface = Typeface.create(Typeface.DEFAULT, 800, false)
+
+    fun withAlpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
+
+    fun rounded(ctx: Context, color: Int, radiusDp: Float, strokeColor: Int = 0, strokeDp: Float = 1f) =
+        GradientDrawable().apply {
+            setColor(color); cornerRadius = ctx.dp(radiusDp)
+            if (strokeColor != 0) setStroke(ctx.dp(strokeDp).toInt().coerceAtLeast(1), strokeColor)
+        }
+
+    fun gradient(ctx: Context, radiusDp: Float) = GradientDrawable(GradientDrawable.Orientation.TL_BR, GRAD).apply {
+        cornerRadius = ctx.dp(radiusDp)
+    }
+
+    private val bitmaps = HashMap<Int, Bitmap>()
+    fun bitmap(ctx: Context, res: Int): Bitmap = bitmaps.getOrPut(res) {
+        BitmapFactory.decodeResource(ctx.resources, res, BitmapFactory.Options().apply { inScaled = false })
+    }
+
+
+    /**
+     * Kort-baggrund med spejlvendt bannerbillede til venstre, der fader sømløst ud i [bgColor] mod højre.
+     * Faden slutter altid før billedets højre kant, så der aldrig opstår en skarp overgang.
+     */
+    fun bannerCard(ctx: Context, res: Int?, bgColor: Int, radiusDp: Float, strokeColor: Int = 0, strokeDp: Float = 1f,
+                   fadeStart: Float = 0.28f, fadeEnd: Float = 0.94f, bgFadeFrom: Float = -1f): Drawable {
+        // [bgFadeFrom] >= 0: hele kortet (også baggrunden) fader til gennemsigtigt fra den andel af bredden mod højre.
+        // [res] null: kun baggrunden (pille uden billede, fx med et ikon ovenpå).
+        val bmp = res?.let { bitmap(ctx, it) }
+        val mask = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN) }
+        val r = ctx.dp(radiusDp)
+        val sw = if (strokeColor != 0) ctx.dp(strokeDp).coerceAtLeast(1f) else 0f
+        return object : Drawable() {
+            private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            private val path = Path()
+            private val rect = RectF()
+            private val dst = RectF()
+
+            override fun draw(c: Canvas) {
+                val b = bounds
+                if (b.isEmpty) return
+                rect.set(b)
+                path.reset()
+                path.addRoundRect(rect, r, r, Path.Direction.CW)
+
+                val fadeOut = bgFadeFrom >= 0f
+                if (fadeOut) c.saveLayer(rect, null)
+                c.save()
+                c.clipPath(path)
+                p.shader = null
+                p.style = Paint.Style.FILL
+                p.color = bgColor
+                c.drawRect(rect, p)
+
+                if (bmp != null) {
+                    val drawW = rect.height() * bmp.width / bmp.height.toFloat()
+                    dst.set(rect.left, rect.top, rect.left + drawW, rect.bottom)
+                    c.drawBitmap(bmp, null, dst, p)
+
+                    val span = minOf(drawW, rect.width())
+                    val x0 = rect.left + span * fadeStart
+                    val x1 = rect.left + span * fadeEnd
+                    val clear = bgColor and 0x00FFFFFF
+                    val mid = withAlpha(bgColor, 0x99)
+                    p.color = 0xFF000000.toInt()
+                    p.shader = LinearGradient(x0, 0f, x1.coerceAtLeast(x0 + 1f), 0f,
+                        intArrayOf(clear, mid, bgColor), floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP)
+                    c.drawRect(x0, rect.top, rect.right, rect.bottom, p)
+                    p.shader = null
+                }
+                c.restore()   // klip af: masken skal også ramme klippets bløde kantpixels, ellers står en streg tilbage
+                if (fadeOut) {
+                    // Blød udtoning (ease-out) af alt, så kortet ikke har nogen højre kant.
+                    val f0 = rect.left + rect.width() * bgFadeFrom
+                    mask.shader = LinearGradient(f0, 0f, rect.right, 0f,
+                        // Helt gennemsigtig før kanten, så den runde ende aldrig anes.
+                        intArrayOf(0xFF000000.toInt(), 0x99000000.toInt(), 0x26000000, 0x00000000),
+                        floatArrayOf(0f, 0.35f, 0.68f, 0.86f), Shader.TileMode.CLAMP)
+                    c.drawRect(rect, mask)
+                    c.restore()   // laget
+                }
+
+                if (sw > 0f) {
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = sw
+                    p.color = strokeColor
+                    val half = sw / 2f
+                    c.drawRoundRect(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half, r, r, p)
+                }
+            }
+
+            override fun setAlpha(alpha: Int) { p.alpha = alpha }
+            override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity() = PixelFormat.TRANSLUCENT
+        }
+    }
+
+    fun text(ctx: Context, s: CharSequence, sp: Float, color: Int = ON, face: Typeface? = null) = TextView(ctx).apply {
+        text = s; textSize = sp; setTextColor(color); face?.let { typeface = it }
+        includeFontPadding = false
+        setLineSpacing(0f, 1.25f)
+    }
+
+    fun icon(ctx: Context, res: Int, color: Int, sizeDp: Int) = ImageView(ctx).apply {
+        setImageResource(res); imageTintList = ColorStateList.valueOf(color)
+        layoutParams = LinearLayout.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp))
+    }
+
+    /** Lille rundet flise med et farvet ikon (som i mockuppen). */
+    fun iconTile(ctx: Context, res: Int, color: Int, sizeDp: Int = 36, radiusDp: Float = 11f): View = FrameLayout(ctx).apply {
+        background = rounded(ctx, withAlpha(color, 0x24), radiusDp)
+        addView(ImageView(ctx).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(color) },
+            FrameLayout.LayoutParams(ctx.dp(sizeDp * 0.56f).toInt(), ctx.dp(sizeDp * 0.56f).toInt(), Gravity.CENTER))
+        layoutParams = LinearLayout.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp))
+    }
+
+    fun tag(ctx: Context, src: Source) = text(ctx, src.label, 9.5f, src.color, HEAVY).apply {
+        letterSpacing = 0.06f
+        setPadding(ctx.dp(7), ctx.dp(3), ctx.dp(7), ctx.dp(3))
+        background = rounded(ctx, withAlpha(src.color, 0x26), 7f)
+    }
+
+    fun vertical(ctx: Context) = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    fun horizontal(ctx: Context) = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+
+    fun lp(w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT, weight: Float = 0f) =
+        LinearLayout.LayoutParams(w, h, weight)
+
+    /** Knap. [kind]: "pri" (gradient), "sec" (diskret), "danger" (rød). */
+    fun button(ctx: Context, label: String, kind: String = "pri", small: Boolean = false, onClick: () -> Unit) =
+        text(ctx, label, if (small) 12f else 13.5f, if (kind == "danger") RED else ON, HEAVY).apply {
+            gravity = Gravity.CENTER
+            minHeight = ctx.dp(if (small) 34 else 44)
+            setPadding(ctx.dp(if (small) 12 else 16), 0, ctx.dp(if (small) 12 else 16), 0)
+            background = when (kind) {
+                "pri" -> gradient(ctx, if (small) 11f else 14f)
+                "danger" -> rounded(ctx, withAlpha(RED, 0x1F), if (small) 11f else 14f)
+                else -> rounded(ctx, 0x12FFFFFF, if (small) 11f else 14f)
+            }
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+
+    /** Segmenteret valg (fx 80 % / Full). */
+    fun segmented(ctx: Context, options: List<String>, selected: Int, onPick: (Int) -> Unit): LinearLayout {
+        val row = horizontal(ctx).apply {
+            setPadding(ctx.dp(3), ctx.dp(3), ctx.dp(3), ctx.dp(3))
+            background = rounded(ctx, 0x59000000, 13f, 0x0DFFFFFF)
+        }
+        fun paint(sel: Int) {
+            for (i in 0 until row.childCount) {
+                val t = row.getChildAt(i) as TextView
+                t.background = if (i == sel) gradient(ctx, 10f) else null
+                t.setTextColor(if (i == sel) 0xFFFFFFFF.toInt() else MUTED)
+            }
+        }
+        options.forEachIndexed { i, o ->
+            row.addView(text(ctx, o, 12f, MUTED, HEAVY).apply {
+                gravity = Gravity.CENTER; minWidth = ctx.dp(44)
+                setPadding(ctx.dp(10), 0, ctx.dp(10), 0)
+                setOnClickListener { paint(i); onPick(i) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ctx.dp(30)))
+        }
+        paint(selected)
+        return row
+    }
+
+    /** Kontakt (on/off), tegnet i appens stil. */
+    class Switch(ctx: Context, on: Boolean, private val onChange: (Boolean) -> Unit) : View(ctx) {
+        var on = on
+            set(v) { field = v; invalidate() }
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init {
+            layoutParams = LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(26))
+            setOnClickListener { this.on = !this.on; onChange(this.on) }
+        }
+
+        override fun onDraw(c: Canvas) {
+            val h = height.toFloat(); val w = width.toFloat()
+            p.shader = if (on) LinearGradient(0f, 0f, w, h, GRAD, null, Shader.TileMode.CLAMP) else null
+            p.color = if (on) ON else 0xFF2A2848.toInt()
+            c.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, p)
+            p.shader = null
+            p.color = if (on) 0xFFFFFFFF.toInt() else 0xFF8D8AB0.toInt()
+            val r = h / 2 - context.dp(3f)
+            c.drawCircle(if (on) w - h / 2 else h / 2, h / 2, r, p)
+        }
+    }
+
+    /** Række med tekst (og evt. undertekst) til venstre og en kontrol til højre. */
+    fun row(ctx: Context, title: String, sub: String? = null, control: View? = null): LinearLayout = horizontal(ctx).apply {
+        minimumHeight = ctx.dp(48)
+        setPadding(0, ctx.dp(6), 0, ctx.dp(6))
+        val col = vertical(ctx)
+        col.addView(text(ctx, title, 13f))
+        sub?.let { col.addView(text(ctx, it, 11f, MUTED).apply { setPadding(0, ctx.dp(2), 0, 0) }) }
+        addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        control?.let { addView(it) }
+    }
+
+    /** Kort-gruppe med tynde skillelinjer mellem rækkerne. */
+    fun group(ctx: Context, vararg rows: View): LinearLayout = vertical(ctx).apply {
+        background = rounded(ctx, CARD, 16f, 0x0AFFFFFF)
+        setPadding(ctx.dp(12), 0, ctx.dp(12), 0)
+        rows.forEachIndexed { i, r ->
+            if (i > 0) addView(View(ctx).apply { setBackgroundColor(0x0DFFFFFF) }, lp(h = 1))
+            addView(r)
+        }
+    }
+
+    /**
+     * Gør [content] foldbar under [head]: tryk på hovedet folder ud/ind med en højde-animation,
+     * så alt under kortet glider med i stedet for at hoppe. [onToggle] gemmer tilstanden;
+     * [onExpanded] kaldes, når udfoldningen er færdig (fx for at rulle kortet helt frem).
+     */
+    fun collapsible(ctx: Context, head: LinearLayout, content: View, open: Boolean,
+                    onToggle: (Boolean) -> Unit, onExpanded: (() -> Unit)? = null) {
+        var isOpen = open
+        var anim: ValueAnimator? = null
+        val chev = icon(ctx, R.drawable.ic_chev, MUTED, 20).apply { rotation = if (open) 180f else 0f }
+        head.addView(chev, (chev.layoutParams as LinearLayout.LayoutParams).apply { marginStart = ctx.dp(8) })
+        content.visibility = if (open) View.VISIBLE else View.GONE
+        head.isClickable = true
+        head.foreground = RippleDrawable(ColorStateList.valueOf(0x1FFFFFFF), null, rounded(ctx, 0xFFFFFFFF.toInt(), 12f))
+        fun describe() { if (Build.VERSION.SDK_INT >= 30) head.stateDescription = if (isOpen) "Expanded" else "Collapsed" }
+        describe()
+        head.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = android.widget.Button::class.java.name
+                info.addAction(if (isOpen) AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE else AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND)
+            }
+            override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
+                if (action == AccessibilityNodeInfo.ACTION_EXPAND || action == AccessibilityNodeInfo.ACTION_COLLAPSE) { host.performClick(); return true }
+                return super.performAccessibilityAction(host, action, args)
+            }
+        }
+        head.setOnClickListener {
+            isOpen = !isOpen
+            onToggle(isOpen); describe()
+            chev.animate().rotation(if (isOpen) 180f else 0f).setDuration(200).start()
+            anim?.cancel()
+            val lp = content.layoutParams
+            val from = if (content.visibility == View.VISIBLE) content.height else 0
+            val to = if (isOpen) {
+                val w = (content.parent as View).let { it.width - it.paddingLeft - it.paddingRight }
+                content.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                content.measuredHeight
+            } else 0
+            content.visibility = View.VISIBLE
+            lp.height = from; content.layoutParams = lp
+            anim = ValueAnimator.ofInt(from, to).apply {
+                duration = 220; interpolator = DecelerateInterpolator()
+                addUpdateListener {
+                    lp.height = it.animatedValue as Int; content.layoutParams = lp
+                    content.alpha = if (to > 0) it.animatedFraction else 1f - it.animatedFraction
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    private var cancelled = false
+                    override fun onAnimationCancel(a: Animator) { cancelled = true }
+                    override fun onAnimationEnd(a: Animator) {
+                        if (cancelled) return
+                        lp.height = ViewGroup.LayoutParams.WRAP_CONTENT; content.layoutParams = lp
+                        content.alpha = 1f
+                        if (isOpen) onExpanded?.invoke() else content.visibility = View.GONE
+                    }
+                })
+                start()
+            }
+        }
+    }
+
+    fun caption(ctx: Context, s: String) = text(ctx, s.uppercase(), 10.5f, DIM, BOLD).apply {
+        letterSpacing = 0.1f
+        setPadding(ctx.dp(6), ctx.dp(16), ctx.dp(6), ctx.dp(6))
+    }
+
+    /** Guide-afsnit: titel, kilde-mærker og brødtekst. */
+    fun section(ctx: Context, s: Section): View = vertical(ctx).apply {
+        background = rounded(ctx, CARD, 18f, 0x0AFFFFFF)
+        setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))
+        val head = horizontal(ctx)
+        head.addView(text(ctx, s.title, 13.5f, ON, BOLD))
+        s.sources.forEach { head.addView(tag(ctx, it), lp(ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ctx.dp(8) }) }
+        addView(head)
+        addView(text(ctx, s.body, 12.5f, 0xFFC3C0DE.toInt()).apply { setPadding(0, ctx.dp(5), 0, 0) })
+        layoutParams = lp().apply { bottomMargin = ctx.dp(8) }
+    }
+
+    /** Lille 3×3-tegning af en form; feltet man trykker på er fremhævet. */
+    class ShapeView(ctx: Context, private val shape: Shape, private val cellDp: Float = 18f) : View(ctx) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init {
+            val s = ctx.dp(cellDp * 3 + 6).toInt()
+            layoutParams = LinearLayout.LayoutParams(s, s)
+        }
+
+        override fun onDraw(c: Canvas) {
+            val cell = context.dp(cellDp); val gap = context.dp(3f); val rad = context.dp(5f)
+            for (r in -1..1) for (col in -1..1) {
+                val x = (col + 1) * (cell + gap); val y = (r + 1) * (cell + gap)
+                val anchor = r == 0 && col == 0
+                val on = shape.offsets.contains(r to col)
+                p.shader = if (anchor) LinearGradient(x, y, x + cell, y + cell, GRAD, null, Shader.TileMode.CLAMP) else null
+                p.color = when { anchor -> ON; on -> 0x8C7B5CFF.toInt(); else -> 0x0DFFFFFF }
+                c.drawRoundRect(x, y, x + cell, y + cell, rad, rad, p)
+            }
+        }
+    }
+
+    fun shapeName(s: Shape) = when (s) {
+        Shape.H3 -> "3-Tile Horizontal" to "Left & right"
+        Shape.L -> "L-shape (┌)" to "Right & down"
+        Shape.O -> "2×2" to "Right, down & bottom right"
+        Shape.T -> "T-shape" to "Left, right & down"
+        Shape.PLUS -> "Cross" to "Up, down, left & right"
+    }
+}

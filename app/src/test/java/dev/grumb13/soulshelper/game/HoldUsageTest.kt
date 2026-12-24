@@ -1,0 +1,68 @@
+package dev.grumb13.soulshelper.game
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+/**
+ * Bruger løseren Hold aktivt, og er det det værd? Spiller rigtige runder efter forslagene og tæller,
+ * hvor tit der byttes til Hold-blokken, og sammenligner med det bedst mulige spil helt UDEN Hold
+ * (eksakt værdi uden Hold, beregnet her over de samme brætter som tabellen).
+ */
+class HoldUsageTest {
+    private fun table(t: Int) = SolverTableTest.table(t)
+
+    /** Eksakt forventet antal træk fra tomt bræt, hvis man aldrig bruger Hold. */
+    private fun noHoldValue(t: LuckyTable): Double {
+        val n = t.states
+        val masks = IntArray(n) { t.mask(it) }
+        val v = FloatArray(n)
+        // Flere vendte felter først: alle efterfølgere er allerede beregnet.
+        val order = (0 until n).sortedByDescending { Integer.bitCount(masks[it]) }
+        for (i in order) {
+            val m = masks[i]; var sum = 0f
+            for (c in Shape.entries) {
+                var best = Float.MAX_VALUE
+                for (p in 0 until 25) {
+                    val cov = Board.cover(c, p / 5, p % 5)
+                    if (cov and m.inv() == 0) continue
+                    val a = m or cov
+                    val w = if (Board.count(a) >= t.target) 0f else v[masks.binarySearch(a)]
+                    best = minOf(best, w)
+                }
+                sum += 1 + best
+            }
+            v[i] = sum / 5
+        }
+        return v[0].toDouble()
+    }
+
+    @Test fun holdIsUsedAndPaysOff() {
+        for (target in listOf(20, 25)) {
+            val t = table(target); val rng = Random(7)
+            var games = 0; var moves = 0; var holdMoves = 0; var putInHold = 0
+            repeat(5000) {
+                var mask = 0; var hold: Shape? = null; var cur = Shape.entries[rng.nextInt(5)]
+                loop@ while (true) {
+                    when (val s = Solver.suggest(mask, cur, hold, target, t)) {
+                        Suggestion.Done -> break@loop
+                        is Suggestion.PutInHold -> { hold = cur; cur = Shape.entries[rng.nextInt(5)]; putInHold++ }
+                        is Suggestion.Place -> {
+                            if (s.useHold) { hold = cur; holdMoves++ }
+                            mask = Board.place(mask, s.shape, s.row, s.col); moves++
+                            cur = Shape.entries[rng.nextInt(5)]
+                        }
+                        else -> error("unexpected $s")
+                    }
+                }
+                games++
+            }
+            val withHold = moves.toDouble() / games
+            val without = noHoldValue(t)
+            println("T=$target with Hold=%.3f moves, best without Hold=%.3f, Hold block placed in %.1f %% of moves, PutInHold per game=%.2f"
+                .format(withHold, without, 100.0 * holdMoves / moves, putInHold.toDouble() / games))
+            assertTrue(holdMoves > 0)
+            assertTrue(withHold < without)
+        }
+    }
+}

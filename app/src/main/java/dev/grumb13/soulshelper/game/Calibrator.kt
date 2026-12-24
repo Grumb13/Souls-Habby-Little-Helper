@@ -1,0 +1,160 @@
+package dev.grumb13.soulshelper.game
+
+import kotlin.math.abs
+
+/** Et skærmbillede som ARGB-pixels. Ren Kotlin, så det kan testes uden Android. */
+class Pixels(val width: Int, val height: Int, val argb: IntArray) {
+    operator fun get(x: Int, y: Int) = argb[y * width + x]
+}
+
+/**
+ * Hvor brættet ligger i ét skærmbillede. Felt (r, c) har centrum i ([x0] + c·[pitch], [y0] + r·[pitch]).
+ *
+ * Mål fra Marcos skærmbillede (540 px bredt): pitch 55, felt 53×53 inkl. mørk kant, hjørneradius ≈ 7,
+ * felt (0,0) i (128, 591). Andre ting (aktuel blok, Hold) findes ved at regne om fra de mål via [refX]/[refY].
+ */
+data class BoardGrid(val x0: Float, val y0: Float, val pitch: Float) {
+    val scale get() = pitch / REF_PITCH
+    val tileSize get() = REF_TILE * scale
+    val tileRadius get() = REF_RADIUS * scale
+
+    fun cx(c: Int) = x0 + c * pitch
+    fun cy(r: Int) = y0 + r * pitch
+    fun refX(x: Float) = x0 + (x - REF_X0) * scale
+    fun refY(y: Float) = y0 + (y - REF_Y0) * scale
+
+    val left get() = cx(0) - tileSize / 2
+    val top get() = cy(0) - tileSize / 2
+    val right get() = cx(Board.N - 1) + tileSize / 2
+    val bottom get() = cy(Board.N - 1) + tileSize / 2
+
+    companion object {
+        const val REF_X0 = 128f
+        const val REF_Y0 = 591f
+        const val REF_PITCH = 55f
+        const val REF_TILE = 53f
+        const val REF_RADIUS = 7f
+    }
+}
+
+/**
+ * Finder 5×5-brættet ud fra de lyse fuger mellem felterne: fugerne er lange, lige streger i brættets
+ * baggrundsfarve med præcis samme afstand. En popup (Tips, belønninger) dækker brættet og sløre det,
+ * så stregerne forsvinder, og så returneres null: værktøjet starter ikke på en forkert skærm.
+ */
+object Calibrator {
+    /** Brættets baggrund/fuge-farve ≈ (104, 90, 72), målt. */
+    private fun isGap(p: Int): Boolean {
+        val r = (p shr 16) and 0xff
+        val g = (p shr 8) and 0xff
+        val b = p and 0xff
+        return r in 88..120 && g in 74..106 && b in 56..88 && r - b in 22..42
+    }
+
+    fun find(px: Pixels): BoardGrid? {
+        val w = px.width
+        val h = px.height
+        val minLen = (w * 0.40f).toInt()
+        val colRuns = IntArray(w) { x -> longestRun(h) { y -> isGap(px[x, y]) } }
+        val rowRuns = IntArray(h) { y -> longestRun(w) { x -> isGap(px[x, y]) } }
+        val xs = bestFour(centers(colRuns, minLen), w) ?: return null
+        val ys = bestFour(centers(rowRuns, minLen), w) ?: return null
+        val px1 = (xs.last() - xs.first()) / 3f
+        val py1 = (ys.last() - ys.first()) / 3f
+        if (abs(px1 - py1) > px1 * 0.04f) return null
+        val pitch = (px1 + py1) / 2f
+        val grid = BoardGrid(xs.first() - pitch / 2f, ys.first() - pitch / 2f, pitch)
+        // Felternes midte må ikke være fuge-farve (ellers har vi ramt noget andet end et bræt).
+        for (r in 0 until Board.N) for (c in 0 until Board.N) {
+            val x = grid.cx(c).toInt()
+            val y = grid.cy(r).toInt()
+            if (x !in 0 until w || y !in 0 until h || isGap(px[x, y])) return null
+        }
+        return grid
+    }
+
+    /**
+     * Hurtigt tjek under kørsel: ligger brættet stadig dér, og er det frit? Vi kigger på de 8 indre fuger.
+     * En popup slører og mørkner dem. En gennemsigtig blok-forhåndsvisning dækker kun nogle af dem.
+     *
+     * Hver fuge deles i en første og en anden halvdel (16 stykker). Et stykke er frit, når mindst
+     * halvdelen af dets prøver ligner fugen. Kræver 10 af 16 frie stykker og i alt mindst halvdelen:
+     * en forhåndsvisning (et kryds/2×2 lidt større end et felt dræber 4-6 stykker) går igennem,
+     * et halvt dækket bræt (ca. 8 frie) og popups (0 frie) ikke.
+     */
+    fun verify(px: Pixels, g: BoardGrid): Boolean {
+        val hit = IntArray(SEGMENTS); val total = IntArray(SEGMENTS)
+        val step = (g.pitch / 6f).coerceAtLeast(1f)
+        val len = g.bottom - g.top
+        for (k in 1 until Board.N) {
+            val gx = (g.x0 + (k - 0.5f) * g.pitch).toInt()
+            val gy = (g.y0 + (k - 0.5f) * g.pitch).toInt()
+            // Gå langs fugen, men spring over krydsene, hvor felternes runde hjørner gør fugen bredere.
+            var u = g.tileRadius
+            while (u < len - g.tileRadius) {
+                val y = (g.top + u).toInt()
+                val x = (g.left + u).toInt()
+                val half = if (u < len / 2) 0 else 1
+                val sv = (k - 1) * 4 + half; val sh = (k - 1) * 4 + 2 + half
+                if (gx in 0 until px.width && y in 0 until px.height) { total[sv]++; if (isGap(px[gx, y])) hit[sv]++ }
+                if (x in 0 until px.width && gy in 0 until px.height) { total[sh]++; if (isGap(px[x, gy])) hit[sh]++ }
+                u += step
+            }
+        }
+        val all = total.sum(); val hits = hit.sum()
+        val freeSegments = (0 until SEGMENTS).count { total[it] > 0 && hit[it] * 2 >= total[it] }
+        return all > 0 && hits * 2 >= all && freeSegments >= MIN_FREE_SEGMENTS
+    }
+
+    private const val SEGMENTS = 16
+    private const val MIN_FREE_SEGMENTS = 10
+
+    /** Længste sammenhængende stræk, hvor små huller på op til 2 px tolereres (antialiasing). */
+    private inline fun longestRun(n: Int, hit: (Int) -> Boolean): Int {
+        var best = 0
+        var cur = 0
+        var miss = 0
+        for (i in 0 until n) {
+            if (hit(i)) { cur += 1 + miss; miss = 0 } else if (cur > 0 && miss < 2) miss++ else { cur = 0; miss = 0 }
+            if (cur > best) best = cur
+        }
+        return best
+    }
+
+    /** Midten af hver gruppe af nabo-linjer, der er lange nok. */
+    private fun centers(runs: IntArray, minLen: Int): List<Float> {
+        val out = ArrayList<Float>()
+        var start = -1
+        var last = -1
+        for (i in runs.indices) {
+            if (runs[i] < minLen) continue
+            if (start >= 0 && i - last <= 2) last = i else {
+                if (start >= 0) out.add((start + last) / 2f)
+                start = i; last = i
+            }
+        }
+        if (start >= 0) out.add((start + last) / 2f)
+        return out
+    }
+
+    /**
+     * De 4 indre fuger: 4 på hinanden følgende linjer med (næsten) samme afstand, OG en kant (brættets
+     * ramme) cirka én afstand før og efter. Rammen har samme farve, så uden det krav kan valget
+     * forskydes én række.
+     */
+    private fun bestFour(lines: List<Float>, width: Int): List<Float>? {
+        var best: List<Float>? = null
+        var bestDev = Float.MAX_VALUE
+        for (i in 1..lines.size - 5) {
+            val q = lines.subList(i, i + 4)
+            val d = (q[3] - q[0]) / 3f
+            if (d < width * 0.07f || d > width * 0.15f) continue
+            val before = q[0] - lines[i - 1]
+            val after = lines[i + 4] - q[3]
+            if (before !in d * 0.85f..d * 1.2f || after !in d * 0.85f..d * 1.2f) continue
+            val dev = (0 until 3).maxOf { abs(q[it + 1] - q[it] - d) } / d
+            if (dev < bestDev) { bestDev = dev; best = q }
+        }
+        return if (bestDev <= 0.03f) best else null
+    }
+}
