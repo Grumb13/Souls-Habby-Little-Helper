@@ -1,4 +1,4 @@
-# Souls Habby Little Helper
+# Souls Little Helper
 
 A small Android helper for event mini-games in **Souls** by Habby. It shows a floating bubble
 over the game and gives suggestions. It never taps for you.
