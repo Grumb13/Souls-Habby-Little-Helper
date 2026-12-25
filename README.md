@@ -11,6 +11,7 @@ over the game and gives suggestions. It never taps for you.
   and suggests the placement that reaches the goal (80 % or the full board) in the fewest
   placements on average. The suggestion comes from a precomputed table of exact optimal values
   (`app/src/main/assets/lucky20.bin`, `lucky25.bin`) and uses the Hold block when that is better.
+  For the full board it also tells you when Flip All is cheaper than placing more blocks.
 
 More events will be added over time.
 

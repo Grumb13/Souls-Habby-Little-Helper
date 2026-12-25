@@ -42,8 +42,8 @@ import dev.grumb13.soulshelper.game.BoardGrid
 import dev.grumb13.soulshelper.game.Calibrator
 import dev.grumb13.soulshelper.game.Detector
 import dev.grumb13.soulshelper.game.Pixels
+import dev.grumb13.soulshelper.game.ScanDecider
 import dev.grumb13.soulshelper.game.Solver
-import dev.grumb13.soulshelper.game.Transition
 import dev.grumb13.soulshelper.game.Suggestion
 import java.io.File
 import java.util.concurrent.Executors
@@ -76,18 +76,10 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     /** Et skærmbillede er på vej (kun main). Frigives kun af den optagelse, der satte det ([capToken]). */
     private var busy = false
     private var capToken = 0
-    /** Aflæsningen, der står på skærmen nu, og en ny, der venter på at blive bekræftet (kun main). */
-    private var shownKey: String? = null
-    private var shownRes: Detector.Result? = null   // aflæsningen bag det viste forslag (til genveje)
-    private var pendingKey: String? = null
-    private var blockRuns = 0             // aflæsninger i træk med tomme blok-bokse (uden forhåndsvisning)
-    private var hidden = false            // brættet kunne ikke ses: forslaget er skjult, men huskes ([shownKey])
-    private var coveredSince = 0L         // hvornår brættet forsvandt (langsommere scanning efter et stykke tid)
+    /** Beslutningslogikken bag [onReading] (ren Kotlin, testbar på JVM'en). Kun main-tråden. */
+    private var decider: ScanDecider? = null
     private var touchAt = 0L              // tidspunkt for seneste tryk (til måling af svartid; nulstilles ved visning)
-    private var lastTouch = 0L            // tidspunkt for seneste tryk (hurtig scanning et stykke tid efter)
-    private var changes = 0               // ubekræftede ændringer i træk
     private var failures = 0              // mislykkede skærmbilleder i træk
-    private var coveredRuns = 0           // "dækket" i træk (efter nogle stykker: kalibrér igen)
     private var touchEpoch = 0            // stiger ved hvert tryk i spillet (kun main)
     /** Sidst gemte debug-aflæsning (kun worker-tråden). */
     private var savedKey: String? = null
@@ -507,7 +499,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (!prefs.bubbleOn) return
         session++; capToken++; busy = false   // som stopTool: en gammel optagelse ejer intet længere
         main.removeCallbacksAndMessages(SCAN)
-        tool = t; grid = null; resetScanState(); failures = 0; coveredRuns = 0
+        tool = t; grid = null; resetScanState(); failures = 0
         marks?.clear()
         setMode(BubbleView.Mode.BUSY)
         showHint("spin", "Lucky Puzzle · 1/3", "Checking the screen", "Looking for the 5×5 board")
@@ -566,7 +558,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (layer == null) setMode(BubbleView.Mode.IDLE)
     }
 
-    private fun resetScanState() { shownKey = null; shownRes = null; pendingKey = null; changes = 0; blockRuns = 0; hidden = false }
+    private fun resetScanState() { decider = ScanDecider(prefs.luckyTarget); touchAt = 0L }
 
     private fun scheduleScan(delay: Long, reset: Boolean) {
         if (reset) resetScanState()
@@ -581,9 +573,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
      */
     private fun onGameTouch() {
         touchEpoch++                      // et skærmbillede taget før trykket er forældet
-        touchAt = SystemClock.uptimeMillis(); lastTouch = touchAt
-        changes = 0; pendingKey = null
-        scheduleScan(AFTER_TOUCH_MS, reset = false)
+        touchAt = SystemClock.uptimeMillis()
+        decider?.onTouch(touchAt)
+        scheduleScan(ScanDecider.AFTER_TOUCH_MS, reset = false)
     }
 
     private fun runOnWorker(job: () -> Unit) { if (!worker.isShutdown) runCatching { worker.execute(job) } }
@@ -594,10 +586,11 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         val s = session
         val target = prefs.luckyTarget          // læses én gang: samme mål til løsning, nøgle og tekst
         // Hver RECAL_AFTER. "dækket"-aflæsning i træk (ikke hver gang: find() er dyr).
-        val recalibrate = coveredRuns > 0 && coveredRuns % RECAL_AFTER == 0
+        val dec = decider
+        val recalibrate = dec != null && dec.coveredRuns > 0 && dec.coveredRuns % RECAL_AFTER == 0
         val epoch = touchEpoch
         // Slås til med: adb shell setprop log.tag.SoulsHelper DEBUG
-        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "scan tick (covered=$coveredRuns changes=$changes)")
+        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "scan tick (covered=${dec?.coveredRuns} changes=${dec?.changes})")
         capture(s, onFail = { code -> scanFailed(s, code) }) { px, ox, oy ->
             var gg = g
             var free = Calibrator.verify(px, gg)
@@ -612,6 +605,8 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 if (s != session || grid == null) return@post
                 // Taget før spilleren rørte skærmen: onGameTouch har allerede bestilt en ny scanning.
                 if (epoch != touchEpoch) return@post
+                // Målet er skiftet imens: svaret gælder det gamle mål, og en ny scanning er bestilt.
+                if (decider !== dec) return@post
                 failures = 0
                 if (gg !== g) { grid = gg; Log.i(TAG, "recalibrated: x0=${gg.x0} y0=${gg.y0} pitch=${gg.pitch}") }
                 onReading(gg, ox, oy, target, res, sug)
@@ -630,77 +625,40 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
      * næste runde, og et tryk på vores kort eller boble melder ikke ACTION_OUTSIDE.
      */
     private fun onReading(g: BoardGrid, ox: Int, oy: Int, target: Int, res: Detector.Result?, sug: Suggestion?) {
-        // Brættet kan ikke ses (reward-vindue, "Round Cleared", Notice, flip-animation, eller spilleren
-        // har forladt eventet): efter et øjeblik ryddes skærmen, og vi kigger roligt efter brættet.
-        if (res == null) {
-            if (coveredRuns++ == 0) coveredSince = SystemClock.uptimeMillis()
-            if (coveredRuns == HIDE_AFTER && !hidden) {
-                hidden = true; marks?.clear(); hideHint()
-                Log.i(TAG, "scan: board not visible, hint hidden")
+        val d = decider ?: return
+        val step = d.onReading(res, sug, SystemClock.uptimeMillis())
+        when (step) {
+            is ScanDecider.Step.Show -> showReading(g, ox, oy, target, step.res, step.sug)
+            is ScanDecider.Step.Hide -> {
+                if (step.reason == ScanDecider.Reason.COVERED) Log.i(TAG, "scan: board not visible, hint hidden")
+                else Log.i(TAG, "scan: board changed, old hint hidden")
+                marks?.clear(); hideHint()
             }
-            pendingKey = null; changes = 0
-            val away = SystemClock.uptimeMillis() - coveredSince
-            scheduleScan(when { coveredRuns < WAIT_RUNS -> CONFIRM_MS; away < AWAY_AFTER_MS -> IDLE_MS; else -> AWAY_MS }, reset = false)
-            return
-        }
-        coveredRuns = 0
-        // Blok-boksene er tomme: forhåndsvisning (Cancel/Choose) eller en ny blok på vej ind. Brættet
-        // kan være malet eller midt i en animation, så det viste forslag bliver stående. Forhåndsvisningen
-        // pulserer og genkendes ikke altid; kun mange tomme aflæsninger i træk uden forhåndsvisning
-        // regnes som "ingen blok".
-        // (Uden denne regel sagde appen "Chest reached" midt i en forhåndsvisning, set i en rigtig optagelse.)
-        if (res.current == null) {
-            if (res.isPreview) blockRuns = 0
-            if (res.isPreview || blockRuns++ < WAIT_RUNS) { scheduleScan(if (res.isPreview) PREVIEW_MS else CONFIRM_MS, reset = false); return }
-        } else blockRuns = 0
-        val key = "$target ${res.key}"
-        // Brættet er tilbage uændret (vinduet lukket, eller spilleren er tilbage i eventet): vis igen straks.
-        // [hidden] nulstilles først, når noget vises igen ([showReading]): et uroligt første billede efter
-        // popuppen må ikke efterlade forslaget skjult, når det næste billede er det uændrede bræt.
-        if (hidden && key == shownKey) {
-            Log.i(TAG, "scan: board back unchanged")
-            pendingKey = null; changes = 0
-            showReading(g, ox, oy, target, res, sug)
-            scheduleScan(if (sug == Suggestion.Done) DONE_MS else IDLE_MS, reset = false); return
-        }
-        // Et forventet skridt fra det viste (byt med Hold, Hold fyldt, en lovlig placering) vises
-        // med det samme; der skal ikke en ekstra aflæsning til.
-        val old = shownRes
-        val step = if (sug != null && old != null && key != shownKey) Transition.classify(old, res) else Transition.Kind.OTHER
-        when {
-            key == shownKey -> {
-                pendingKey = null; changes = 0
-                // Lige efter et tryk har spillet måske ikke reageret endnu: bliv ved med at kigge hurtigt.
-                if (SystemClock.uptimeMillis() - lastTouch < TOUCH_WINDOW_MS) { scheduleScan(CONFIRM_MS, reset = false); return }
-            }
-            step != Transition.Kind.OTHER -> {
-                Log.i(TAG, "scan: $step, shown at once")
-                pendingKey = null; changes = 0; shownKey = key; shownRes = res
-                showReading(g, ox, oy, target, res, sug)
-                // Kig én gang til snart: står det stille, falder vi til ro; ellers bekræftes som før.
-                scheduleScan(CONFIRM_MS, reset = false); return
-            }
-            key != pendingKey -> {
-                pendingKey = key
-                if (changes++ < MAX_RUNS) { scheduleScan(CONFIRM_MS, reset = false); return }
-                // Ingen ro at få: fjern det gamle forslag hellere end at lade det stå og passe forkert.
+            is ScanDecider.Step.Settle -> {
                 Log.i(TAG, "scan: reading keeps changing, waiting")
-                pendingKey = null; changes = 0; shownKey = null; shownRes = null; hidden = false
                 marks?.clear()
                 showHint("spin", "Lucky Puzzle", "Waiting for the board to settle", null)
-                scheduleScan(IDLE_MS, reset = false); return
             }
-            else -> {
-                pendingKey = null; changes = 0; shownKey = key; shownRes = res
-                showReading(g, ox, oy, target, res, sug)
-            }
+            is ScanDecider.Step.Preview -> showPreviewHint(step.sug)
+            is ScanDecider.Step.Keep -> Unit
         }
-        scheduleScan(if (sug == Suggestion.Done) DONE_MS else IDLE_MS, reset = false)
+        scheduleScan(step.delayMs, reset = false)
+    }
+
+    /** Spillets forhåndsvisning er åben. "Choose" er kun rigtigt, når den aktuelle blok er den foreslåede. */
+    private fun showPreviewHint(sug: Suggestion) {
+        val sub = when {
+            sug is Suggestion.PutInHold -> "Tap Cancel, then store the block in Hold first"
+            sug is Suggestion.Place && sug.useHold -> "Tap Cancel and swap with ⇌ first"
+            sug is Suggestion.Place -> "Matches the dot? Tap Choose. Otherwise Cancel"
+            sug is Suggestion.FlipAll -> "Tap Cancel. Flip All is cheaper here"
+            else -> null
+        }
+        showHint("shape", "Lucky Puzzle", "Preview open", sub, null)
     }
 
     private fun showReading(g: BoardGrid, ox: Int, oy: Int, target: Int, res: Detector.Result, sug: Suggestion?) {
         if (sug == null) return
-        hidden = false
         if (!Board.isPossible(res.mask)) Log.w(TAG, "impossible board ${res.key}: misread tile, valuing with core ${Integer.toBinaryString(Board.core(res.mask))}")
         val since = if (touchAt > 0) " ${SystemClock.uptimeMillis() - touchAt} ms after touch" else ""
         Log.i(TAG, "scan ${res.key} suggestion=$sug$since")
@@ -715,7 +673,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             marks?.clear(); resetScanState()
             showHint("err", "Lucky Puzzle", "Screenshot failed", "Android said no (error $code). Retrying")
         }
-        scheduleScan(IDLE_MS, reset = false)
+        scheduleScan(ScanDecider.IDLE_MS, reset = false)
     }
 
     @Volatile private var tableCache: dev.grumb13.soulshelper.game.LuckyTable? = null
@@ -735,7 +693,8 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     private fun show(g: BoardGrid, ox: Int, oy: Int, res: Detector.Result, sug: Suggestion, goal: Int) {
         val flipped = Integer.bitCount(res.mask)
-        val label = "Lucky Puzzle · $flipped/$goal"
+        // Over målet (fx 21 af 20) vises målet, ikke et tal over 100 %.
+        val label = "Lucky Puzzle · ${minOf(flipped, goal)}/$goal"
         marks?.showSuggestion(g, ox.toFloat(), oy.toFloat(), sug)
         when (sug) {
             is Suggestion.Place -> {
@@ -748,7 +707,10 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 else showHint("shape", label, "Place $name on the dot", "Flips ${sug.gain} new tile${if (sug.gain == 1) "" else "s"}$left", sug.shape, sug.gain)
             }
             is Suggestion.PutInHold -> showHint("shape", label, "Tap Hold to store the ${dev.grumb13.soulshelper.Ui.shapeName(sug.shape).first}", "An empty Hold gives you a free extra block", sug.shape)
-            Suggestion.Done -> showHint("ok", label, if (goal == 25) "Board complete" else "Chest reached", "Open the chest, then tap Next")
+            is Suggestion.FlipAll -> showHint("ok", label, "Claim the Round Reward, then Flip All",
+                "About ${sug.tickets} tickets for the rest. Cheaper than placing more blocks")
+            Suggestion.Done -> showHint("ok", label, if (goal == 25) "Board complete" else "Goal reached",
+                "Claim the round reward, then Next Round if there is one")
             Suggestion.NoBlock -> showHint("spin", label, "Waiting for the next block", null)
         }
     }
@@ -849,35 +811,14 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     companion object {
         const val TAG = "SoulsHelper"
         private val SCAN = Any()
-        /** Efter et tryk: spillet skal nå at reagere (tryk-ned meldes, før fingeren slipper). */
-        private const val AFTER_TOUCH_MS = 150L
-        /** Næste scanning, mens noget ændrer sig (lige over Androids grænse på ca. 3 billeder/s). */
-        private const val CONFIRM_MS = 350L
-        /** Så mange hurtige aflæsninger (ca. 3 s) med tomme blok-bokse eller dækket bræt, før vi skruer ned. */
-        private const val WAIT_RUNS = 8
-        /** Brættet væk så mange aflæsninger i træk (ca. 1 s): skjul forslaget. */
-        private const val HIDE_AFTER = 3
-        /** Brættet væk så længe: kig kun hvert [AWAY_MS] (spilleren er nok et andet sted i spillet). */
-        private const val AWAY_AFTER_MS = 60_000L
-        private const val AWAY_MS = 5000L
         /** Så mange skærmbilleder (med [START_RETRY_MS] imellem) prøves, før start giver op. */
         private const val START_TRIES = 6
         private const val START_RETRY_MS = 350L   // over Androids grænse (ca. 3 billeder/s)
-        /** Mens forhåndsvisningen står (tryk på Choose melder sig selv og scanner straks). */
-        private const val PREVIEW_MS = 1000L
-        /** Så længe efter et tryk scannes der hurtigt, selv om intet har ændret sig endnu. */
-        private const val TOUCH_WINDOW_MS = 2000L
         private const val RETRY_MS = 350L
-        /** Højst så mange ubekræftede ændringer i træk, før vi venter et sikkerhedsnet-interval. */
-        private const val MAX_RUNS = 4
         /** Efter så mange "dækket"-aflæsninger i træk prøver vi at finde brættet igen. */
         private const val RECAL_AFTER = 3
         /** Genforsøg ved "for hurtigt" pr. skærmbillede, før det regnes som en fejl. */
         private const val MAX_SHOT_RETRIES = 4
-        /** Sikkerhedsnet ved nået mål: spillet kan selv gå videre til næste runde. */
-        private const val DONE_MS = 4000L
-        /** Sikkerhedsnet-scanning, når brættet står stille. */
-        private const val IDLE_MS = 2000L
 
         @Volatile private var instance: HelperService? = null
         @Volatile private var pendingTool: ToolId? = null

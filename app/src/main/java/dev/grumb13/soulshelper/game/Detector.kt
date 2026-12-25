@@ -1,7 +1,6 @@
 package dev.grumb13.soulshelper.game
 
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /** Aflæser brættet, den aktuelle blok og Hold. Ren farvelogik, ingen ML. */
 object Detector {
@@ -30,15 +29,18 @@ object Detector {
     /** Andel blokfarvede pixels i Hold-boksen, over hvilken Hold regnes som fyldt (tom Hold: 0). */
     private const val HOLD_FILLED = 0.03f
 
-    // Spillets forhåndsvisning: ensartet grønne felter, ca. (66, 170, 146) (målt på telefonen).
-    private const val PR = 66.0
-    private const val PG = 170.0
-    private const val PB = 146.0
-
-    // Uvendt kløverfelt: middelfarve (118, 89, 64), lille spredning (målt).
-    private const val UR = 118.0
-    private const val UG = 89.0
-    private const val UB = 64.0
+    // Klassificering pr. felt ud fra andele af pixels i midterboksen (0,3 × feltstørrelse):
+    //  - forhåndsvisning: grønt dominerer (spillets grønne felt ca. (66,170,146), neon/stjerne i cellen
+    //    ændrer ikke andelen); vendte ikoner med grønne motiver når højst ca. 0,48.
+    //  - uvendt felt: brunt kløverfelt (ca. (122,91,65)) dækker hele boksen, også når gnister/linje-
+    //    glimmer lysner det; farveforholdene er skala-invariante, så lysstyrke/fade ikke flytter dem.
+    //  - appens egen markering (blågrå (112,114,137) + evt. hvid tryk-ring): neutral, ikke vendt.
+    //  - alt andet: vendt felt (ikon med høj farvespredning; også vasket/bleget af glimmer).
+    private const val GREEN_FRAC = 0.50f
+    private const val BROWN_FRAC = 0.45f
+    private const val HIGHLIGHT_FRAC = 0.50f
+    private const val HIGHLIGHT_ANY = 0.15f
+    private const val WHITE_ANY = 0.20f
 
     // Aktuel blok og Hold i referencebilledets koordinater (540 px bredt).
     private const val CUR_L = 205f; private const val CUR_T = 880f; private const val CUR_R = 335f; private const val CUR_B = 980f
@@ -50,10 +52,10 @@ object Detector {
         for (r in 0 until Board.N) for (c in 0 until Board.N) {
             val x = g.cx(c).toInt()
             val y = g.cy(r).toInt()
-            when {
-                isUniform(px, x - half, y - half, x + half, y + half, UR, UG, UB) -> {}
-                isUniform(px, x - half, y - half, x + half, y + half, PR, PG, PB) -> preview = preview or Board.bit(r, c)
-                else -> mask = mask or Board.bit(r, c)
+            when (classify(px, x - half, y - half, x + half, y + half)) {
+                2 -> preview = preview or Board.bit(r, c)
+                1 -> mask = mask or Board.bit(r, c)
+                else -> {}
             }
         }
         val cur = readShape(px, g.refX(CUR_L), g.refY(CUR_T), g.refX(CUR_R), g.refY(CUR_B))
@@ -74,26 +76,42 @@ object Detector {
         return n.toFloat() / ((x1 - x0) * (y1 - y0))
     }
 
-    /** Er feltet ensartet i farven (r0, g0, b0)? Uvendt kløverfelt og forhåndsvisning er det; vendte felter med ikoner ikke. */
-    private fun isUniform(px: Pixels, x0: Int, y0: Int, x1: Int, y1: Int, r0: Double, g0: Double, b0: Double): Boolean {
-        var n = 0
-        var sr = 0.0; var sg = 0.0; var sb = 0.0
-        for (y in y0.coerceAtLeast(0) until y1.coerceAtMost(px.height))
-            for (x in x0.coerceAtLeast(0) until x1.coerceAtMost(px.width)) {
-                val p = px[x, y]
-                sr += (p shr 16) and 0xff; sg += (p shr 8) and 0xff; sb += p and 0xff; n++
+    /**
+     * Klassificerer midterboksen: 2 = forhåndsvisning, 1 = vendt felt, 0 = uvendt/neutralt.
+     * Alle tests er farveforhold (divideret med kanalværdi), så de tåler lysstyrkeændringer og fade.
+     */
+    private fun classify(px: Pixels, x0: Int, y0: Int, x1: Int, y1: Int): Int {
+        val ax0 = x0.coerceAtLeast(0); val ay0 = y0.coerceAtLeast(0)
+        val ax1 = x1.coerceAtMost(px.width); val ay1 = y1.coerceAtMost(px.height)
+        var n = 0; var brown = 0; var green = 0; var hl = 0; var white = 0
+        for (y in ay0 until ay1) for (x in ax0 until ax1) {
+            val p = px[x, y]
+            val r = (p shr 16) and 0xff; val g = (p shr 8) and 0xff; val b = p and 0xff
+            n++
+            if (r >= g && g >= b && r > 0) {
+                val rg = (r - g).toFloat() / r
+                val gb = (g - b).toFloat() / r
+                val rb = (r - b).toFloat() / r
+                if (rg in 0.17f..0.36f && gb in 0.12f..0.32f && rb in 0.35f..0.62f) brown++
             }
-        if (n == 0) return false
-        val mr = sr / n; val mg = sg / n; val mb = sb / n
-        var v = 0.0
-        for (y in y0.coerceAtLeast(0) until y1.coerceAtMost(px.height))
-            for (x in x0.coerceAtLeast(0) until x1.coerceAtMost(px.width)) {
-                val p = px[x, y]
-                val a = ((p shr 16) and 0xff) - mr; val b = ((p shr 8) and 0xff) - mg; val c = (p and 0xff) - mb
-                v += a * a + b * b + c * c
+            if (g > r && (g - r).toFloat() / g >= 0.30f && g >= b - 0.05f * g) green++
+            if (b > 0) {
+                val br = (b - r).toFloat() / b; val bg = (b - g).toFloat() / b
+                val rg = (if (r >= g) r - g else g - r).toFloat() / b
+                val span = (b - minOf(r, g, b)).toFloat() / b
+                if (br >= 0.10f && bg in 0.08f..0.27f && rg <= 0.10f && span <= 0.30f) hl++
             }
-        val dist = sqrt((mr - r0) * (mr - r0) + (mg - g0) * (mg - g0) + (mb - b0) * (mb - b0))
-        return dist < 25 && sqrt(v / n) < 25
+            if (minOf(r, g, b) > 200) white++
+        }
+        if (n == 0) return 0
+        val bf = brown.toFloat() / n; val gf = green.toFloat() / n
+        val hf = hl.toFloat() / n; val wf = white.toFloat() / n
+        return when {
+            gf >= GREEN_FRAC -> 2
+            bf >= BROWN_FRAC -> 0
+            hf >= HIGHLIGHT_FRAC || (hf >= HIGHLIGHT_ANY && wf >= WHITE_ANY) -> 0
+            else -> 1
+        }
     }
 
     /**

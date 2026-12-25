@@ -34,20 +34,20 @@ object Content {
         tabs = listOf(
             GuideTab("Guide", listOf(
                 Section("How it works", "Place blocks on the 5×5 board to flip tiles and reveal hidden rewards. Every placement costs the same number of tickets, whatever the shape.", Source.GAME),
-                Section("Placing a block", "Tap a tile to see a see-through preview. No tickets are spent yet, and you can tap another tile to move it. Confirm places the block and spends the tickets.", Source.GAME),
+                Section("Placing a block", "Tap a tile to see a see-through preview. No tickets are spent yet, and you can tap another tile to move it. Choose places the block and spends the tickets.", Source.GAME),
                 Section("Off the board", "Parts of a block outside the board flip nothing. A block can't be placed where only flipped tiles remain.", Source.GAME),
                 Section("Lines", "Completing a row or column flips the whole line and gives a Line Reward.", Source.GAME),
                 Section("Hold", "Hold stores the current block. If Hold was empty, a new block appears. Tap Hold again to swap.", Source.GAME),
-                Section("Round chest and Next", "Flip enough tiles to earn the Round Reward, then Next starts a new round. Unopened tile rewards and the held block are lost, and you can't go back. No Next in the final round.", Source.GAME),
-                Section("Flip All", "Flips every remaining tile at once for a price per unflipped tile. Board and line rewards count, the Round Reward doesn't.", Source.GAME),
+                Section("Round chest and Next", "Flip enough tiles to earn the Round Reward, then Next Round starts a new one. Unopened tile rewards and the held block are lost, and you can't go back. No Next Round in the final round.", Source.GAME),
+                Section("Flip All", "Flips every remaining tile at once for 160 tickets per unflipped tile, 2400 at most. Board and line rewards count, the Round Reward doesn't.", Source.GAME),
             )),
             GuideTab("Shapes", emptyList(), showShapes = true),
             GuideTab("Tips", listOf(
-                Section("Stop at the chest", "The chest seems to open at 80 % (20 of 25). Reach it with as few placements as possible, then tap Next.", Source.OURS, Source.UNVERIFIED),
-                Section("New tiles per ticket", "Every shape costs the same, so pick the placement that flips the most unflipped tiles. The cross (5) and 2×2 (4) are worth the most.", Source.OURS),
+                Section("Stop at the chest", "The chest seems to open at 80 % (20 of 25). Reach it with as few placements as possible, then tap Next Round.", Source.OURS, Source.UNVERIFIED),
+                Section("Think ahead", "Every shape costs the same. The most new tiles now is not always best: the helper picks the placement that leaves the fewest placements to the goal.", Source.OURS),
                 Section("Keep Hold filled", "An empty Hold gives you a free extra block to choose from. Park a block there and swap when the other one fits badly.", Source.OURS),
-                Section("Use the edges", "A block hanging off the edge wastes cells. Fill corners with L and 2×2, which fit there without loss.", Source.OURS),
-                Section("Flip All is a last resort", "About 96 tickets per tile and no Round Reward. Rarely worth it before the chest.", Source.OURS, Source.UNVERIFIED),
+                Section("Use the edges", "A block hanging off the edge wastes cells. The 2×2 fits every corner without loss, the L only the top-left one.", Source.OURS),
+                Section("Flip All only for the last tiles", "It gives no Round Reward, so claim the chest first. After that it beats placing blocks when only one or a few awkward tiles are left. With the full-board goal the helper tells you when.", Source.OURS),
             )),
         ),
     )

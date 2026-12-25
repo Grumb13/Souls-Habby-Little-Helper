@@ -33,11 +33,15 @@ object Transition {
             add(old.current to old.hold)                            // aktuel lagt, Hold uændret
             if (old.hold != null) add(old.hold to old.current)      // byttet og lagt: den gamle aktuelle i Hold
         }
+        var matched = false
         for ((shape, holdAfter) in tries) {
             if (new.hold != holdAfter) continue
             for (r in 0 until Board.N) for (c in 0 until Board.N)
-                if (Board.isValid(old.mask, shape, r, c) && Board.place(old.mask, shape, r, c) == new.mask) return Kind.PLACED
+                if (Board.isValid(old.mask, shape, r, c) && Board.place(old.mask, shape, r, c) == new.mask) matched = true
         }
-        return Kind.OTHER
+        // En rigtig placering forbruger den aktuelle blok; spillet tegner en ny. Står der samme
+        // form igen, er det som oftest den samme blok + en fejlaflæst flise (en glint), og så må
+        // skridtet bekræftes som alt andet. En ægte placering med samme form koster blot 350 ms.
+        return if (matched && new.current != old.current) Kind.PLACED else Kind.OTHER
     }
 }

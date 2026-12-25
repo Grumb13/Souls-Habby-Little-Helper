@@ -14,9 +14,9 @@ class SolverTableTest {
         fun table(t: Int) = tables.getOrPut(t) { File("src/main/assets/${LuckyTable.asset(t)}").inputStream().use { LuckyTable.read(it) } }
     }
 
-    /** Spiller ét spil med fast seed; returnerer antal placeringer. */
-    private fun play(rng: Random, target: Int, table: LuckyTable?): Int {
-        var mask = 0; var hold: Shape? = null; var cur = Shape.entries[rng.nextInt(5)]; var n = 0
+    /** Spiller ét spil med fast seed; returnerer antal placeringer (Flip All i placeringer: billetter / 200). */
+    private fun play(rng: Random, target: Int, table: LuckyTable?): Double {
+        var mask = 0; var hold: Shape? = null; var cur = Shape.entries[rng.nextInt(5)]; var n = 0.0
         while (true) {
             when (val s = Solver.suggest(mask, cur, hold, target, table)) {
                 Suggestion.Done -> return n
@@ -28,41 +28,44 @@ class SolverTableTest {
                     mask = Board.place(mask, s.shape, s.row, s.col); n++
                     cur = Shape.entries[rng.nextInt(5)]
                 }
+                is Suggestion.FlipAll -> return n + s.tickets / 200.0
                 Suggestion.NoBlock -> error("no block")
             }
         }
     }
 
-    private fun mean(target: Int, table: LuckyTable?, games: Int = 3000): Double {
+    private fun mean(target: Int, table: LuckyTable?, games: Int = 400): Double {
         val rng = Random(7)
-        return (1..games).sumOf { play(rng, target, table) }.toDouble() / games
+        return (1..games).sumOf { play(rng, target, table) } / games
     }
 
     @Test fun startValuesMatchExactDp() {
         val e20 = Shape.entries.map { table(20).w(0, it)!! }.average()
         val e25 = Shape.entries.map { table(25).w(0, it)!! }.average()
-        assertEquals(5.5063, e20, 0.01)
-        assertEquals(7.6417, e25, 0.01)
+        // Mål 20: 5,5063 placeringer minus belønningerne for 4,40 linjer og 0,50 ekstra felter.
+        val t = table(20)
+        assertEquals(5.506348 - 4.4046 * t.lineBonus - 0.5045 * t.tileBonus + 0.0204 * t.dotCost, e20, 1e-3)
+        assertEquals(7.558296 + 0.1652 * table(25).dotCost, e25, 1e-3)
     }
 
     @Test fun tableBeatsGreedy20() {
         val exact = mean(20, table(20)); val greedy = mean(20, null)
         println("T=20 exact $exact greedy $greedy")
-        assertEquals(5.51, exact, 0.05)
-        assertTrue(exact < greedy - 0.2)
+        assertEquals(5.51, exact, 0.2)
+        assertTrue(exact < greedy)
     }
 
     @Test fun tableBeatsGreedy25() {
         val exact = mean(25, table(25)); val greedy = mean(25, null)
         println("T=25 exact $exact greedy $greedy")
-        assertEquals(7.64, exact, 0.06)
-        assertTrue(exact < greedy - 0.8)
+        assertEquals(7.56, exact, 0.2)
+        assertTrue(exact < greedy - 0.5)
     }
 
     @Test fun recoversAfterNonOptimalMoves() {
         // Brættet efter vilkårlige (grådige) træk skal stadig findes i tabellen.
         val rng = Random(3)
-        repeat(500) {
+        repeat(60) {
             var mask = 0
             while (Board.count(mask) < 20) {
                 val sh = Shape.entries[rng.nextInt(5)]

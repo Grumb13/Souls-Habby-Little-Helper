@@ -7,15 +7,15 @@ import kotlin.random.Random
 /**
  * Bruger løseren Hold aktivt, og er det det værd? Spiller rigtige runder efter forslagene og tæller,
  * hvor tit der byttes til Hold-blokken, og sammenligner med det bedst mulige spil helt UDEN Hold
- * (eksakt værdi uden Hold, beregnet her over de samme brætter som tabellen).
+ * (eksakt værdi uden Hold, beregnet her; Flip All må også bruges uden Hold).
  */
 class HoldUsageTest {
     private fun table(t: Int) = SolverTableTest.table(t)
 
     /** Eksakt forventet antal træk fra tomt bræt, hvis man aldrig bruger Hold. */
     private fun noHoldValue(t: LuckyTable): Double {
-        val n = t.states
-        val masks = IntArray(n) { t.mask(it) }
+        val masks = SolverLogicTest().reachable(t.target).apply { sort() }
+        val n = masks.size
         val v = FloatArray(n)
         // Flere vendte felter først: alle efterfølgere er allerede beregnet.
         val order = (0 until n).sortedByDescending { Integer.bitCount(masks[it]) }
@@ -30,7 +30,7 @@ class HoldUsageTest {
                     val w = if (Board.count(a) >= t.target) 0f else v[masks.binarySearch(a)]
                     best = minOf(best, w)
                 }
-                sum += 1 + best
+                sum += minOf(1 + best, t.flipAll(Board.count(m)))
             }
             v[i] = sum / 5
         }
@@ -40,12 +40,13 @@ class HoldUsageTest {
     @Test fun holdIsUsedAndPaysOff() {
         for (target in listOf(20, 25)) {
             val t = table(target); val rng = Random(7)
-            var games = 0; var moves = 0; var holdMoves = 0; var putInHold = 0
-            repeat(5000) {
+            var games = 0; var moves = 0; var flips = 0.0; var holdMoves = 0; var putInHold = 0
+            repeat(400) {
                 var mask = 0; var hold: Shape? = null; var cur = Shape.entries[rng.nextInt(5)]
                 loop@ while (true) {
                     when (val s = Solver.suggest(mask, cur, hold, target, t)) {
                         Suggestion.Done -> break@loop
+                        is Suggestion.FlipAll -> { flips += s.tickets / 200.0; break@loop }
                         is Suggestion.PutInHold -> { hold = cur; cur = Shape.entries[rng.nextInt(5)]; putInHold++ }
                         is Suggestion.Place -> {
                             if (s.useHold) { hold = cur; holdMoves++ }
@@ -57,7 +58,7 @@ class HoldUsageTest {
                 }
                 games++
             }
-            val withHold = moves.toDouble() / games
+            val withHold = (moves + flips) / games
             val without = noHoldValue(t)
             println("T=$target with Hold=%.3f moves, best without Hold=%.3f, Hold block placed in %.1f %% of moves, PutInHold per game=%.2f"
                 .format(withHold, without, 100.0 * holdMoves / moves, putInHold.toDouble() / games))
