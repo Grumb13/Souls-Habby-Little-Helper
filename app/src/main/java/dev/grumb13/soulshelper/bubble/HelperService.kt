@@ -60,6 +60,8 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private lateinit var prefs: Prefs
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    /** Debug-billedet (PNG, et par hundrede ms) skrives her, så det ikke forsinker næste scanning på [worker]. */
+    private val saver = Executors.newSingleThreadExecutor()
 
     private var bubble: BubbleView? = null
     private lateinit var bubbleLp: WindowManager.LayoutParams
@@ -114,10 +116,10 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         main.removeCallbacksAndMessages(null)
         // Kan dræbes før onServiceConnected: så findes prefs/wm ikke endnu.
         if (::prefs.isInitialized) prefs.sp.unregisterOnSharedPreferenceChangeListener(this)
-        if (!::wm.isInitialized) { worker.shutdownNow(); super.onDestroy(); return }
+        if (!::wm.isInitialized) { worker.shutdownNow(); saver.shutdown(); super.onDestroy(); return }
         closeLayer()
         listOfNotNull(bubble, marks, hint).forEach { runCatching { wm.removeView(it) } }
-        worker.shutdownNow()
+        worker.shutdownNow(); saver.shutdown()   // et debug-billede på vej må gøres færdigt
         super.onDestroy()
     }
 
@@ -749,14 +751,13 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         } else blockRuns = 0
         val key = "$target ${res.key}"
         // Brættet er tilbage uændret (vinduet lukket, eller spilleren er tilbage i eventet): vis igen straks.
-        if (hidden) {
-            hidden = false
-            if (key == shownKey) {
-                Log.i(TAG, "scan: board back unchanged")
-                pendingKey = null; changes = 0
-                showReading(g, ox, oy, target, res, sug)
-                scheduleScan(if (sug == Suggestion.Done) DONE_MS else IDLE_MS, reset = false); return
-            }
+        // [hidden] nulstilles først, når noget vises igen ([showReading]): et uroligt første billede efter
+        // popuppen må ikke efterlade forslaget skjult, når det næste billede er det uændrede bræt.
+        if (hidden && key == shownKey) {
+            Log.i(TAG, "scan: board back unchanged")
+            pendingKey = null; changes = 0
+            showReading(g, ox, oy, target, res, sug)
+            scheduleScan(if (sug == Suggestion.Done) DONE_MS else IDLE_MS, reset = false); return
         }
         // Et forventet skridt fra det viste (byt med Hold, Hold fyldt, en lovlig placering) vises
         // med det samme; der skal ikke en ekstra aflæsning til.
@@ -780,7 +781,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 if (changes++ < MAX_RUNS) { scheduleScan(CONFIRM_MS, reset = false); return }
                 // Ingen ro at få: fjern det gamle forslag hellere end at lade det stå og passe forkert.
                 Log.i(TAG, "scan: reading keeps changing, waiting")
-                pendingKey = null; changes = 0; shownKey = null; shownRes = null
+                pendingKey = null; changes = 0; shownKey = null; shownRes = null; hidden = false
                 marks?.clear()
                 showHint("spin", "Lucky Puzzle", "Waiting for the board to settle", null)
                 scheduleScan(IDLE_MS, reset = false); return
@@ -795,6 +796,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     private fun showReading(g: BoardGrid, ox: Int, oy: Int, target: Int, res: Detector.Result, sug: Suggestion?) {
         if (sug == null) return
+        hidden = false
         if (!Board.isPossible(res.mask)) Log.w(TAG, "impossible board ${res.key}: misread tile, valuing with core ${Integer.toBinaryString(Board.core(res.mask))}")
         val since = if (touchAt > 0) " ${SystemClock.uptimeMillis() - touchAt} ms after touch" else ""
         Log.i(TAG, "scan ${res.key} suggestion=$sug$since")
@@ -927,13 +929,16 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         val now = SystemClock.uptimeMillis()
         if (now - lastSave < 1500) return
         lastSave = now
-        runCatching {
-            val dir = File(getExternalFilesDir(null), "scans").apply { mkdirs() }
-            val bmp = Bitmap.createBitmap(px.argb, px.width, px.height, Bitmap.Config.ARGB_8888)
-            File(dir, "last.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            bmp.recycle()
-            File(dir, "last.txt").writeText(text + "\n")
-        }
+        // Bitmap'en kopierer pixels her (hurtigt); kun komprimering og skrivning sker på [saver].
+        val bmp = runCatching { Bitmap.createBitmap(px.argb, px.width, px.height, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return
+        if (saver.isShutdown || runCatching { saver.execute {
+                runCatching {
+                    val dir = File(getExternalFilesDir(null), "scans").apply { mkdirs() }
+                    File(dir, "last.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    File(dir, "last.txt").writeText(text + "\n")
+                }
+                bmp.recycle()
+            } }.isFailure) bmp.recycle()
     }
     private var lastSave = 0L
 
@@ -958,7 +963,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         private const val AWAY_MS = 5000L
         /** Så mange skærmbilleder (med [START_RETRY_MS] imellem) prøves, før start giver op. */
         private const val START_TRIES = 6
-        private const val START_RETRY_MS = 250L
+        private const val START_RETRY_MS = 350L   // over Androids grænse (ca. 3 billeder/s)
         /** Mens forhåndsvisningen står (tryk på Choose melder sig selv og scanner straks). */
         private const val PREVIEW_MS = 1000L
         /** Så længe efter et tryk scannes der hurtigt, selv om intet har ændret sig endnu. */
@@ -974,7 +979,6 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         private const val DONE_MS = 4000L
         /** Sikkerhedsnet-scanning, når brættet står stille. */
         private const val IDLE_MS = 2000L
-        private const val COVERED = "covered"
 
         @Volatile private var instance: HelperService? = null
         @Volatile private var pendingTool: ToolId? = null

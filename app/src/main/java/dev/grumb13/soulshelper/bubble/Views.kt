@@ -6,9 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RadialGradient
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.view.Gravity
@@ -131,7 +129,8 @@ class MarkView(ctx: Context) : View(ctx) {
 
     fun showSuggestion(g: BoardGrid, ox: Float, oy: Float, s: Suggestion?) {
         grid = g; this.ox = ox; this.oy = oy; sug = s; calibrating = false
-        startAnim(1400, true)
+        // Kun prikken/felterne pulserer; "færdig" og "ingen blok" tegner intet, så ingen 60 fps-animation.
+        if (s is Suggestion.Place || s is Suggestion.PutInHold) startAnim(1400, true) else { stopAnim(); invalidate() }
     }
 
     private fun startAnim(ms: Long, loop: Boolean) {
