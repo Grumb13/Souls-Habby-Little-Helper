@@ -15,6 +15,9 @@ class Prefs(ctx: Context) {
     var idleAlpha by int("idle_alpha", 90)               // procent
     var bubbleX by int("bubble_x", -1)                   // -1 = venstre kant
     var bubbleY by int("bubble_y", -1)
+    var lastWheelEvent: String?
+        get() = sp.getString("last_wheel_event", null)
+        set(v) = sp.edit().putString("last_wheel_event", v).apply()
 
     fun inBubble(eventId: String) = sp.getBoolean("in_bubble_$eventId", true)
     fun setInBubble(eventId: String, on: Boolean) = sp.edit().putBoolean("in_bubble_$eventId", on).apply()

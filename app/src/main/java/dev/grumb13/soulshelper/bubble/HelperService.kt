@@ -307,131 +307,35 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (tool == null && bubble?.mode == BubbleView.Mode.OPEN) setMode(BubbleView.Mode.IDLE)
     }
 
-    private sealed interface FanItem {
-        data class Tool(val ev: Event) : FanItem
-        data class Guide(val ev: Event) : FanItem
-        data object Home : FanItem
-        data object Gear : FanItem
-    }
-
     /**
-     * Viften: Home altid lige ved siden af boblen, værktøjer og guides over og under, tandhjulet nederst.
-     * Piller i en let buet kolonne: FAN_STEP lodret mellem dem, RHO ud fra boblen ved Home.
+     * Åbner Floating Air Arc (1C): roterende bue til 1–20+ events med svævende fokus-kapsel og
+     * App/Settings-satellitter ved navet. Husker sidst valgte event, så det er 1 tryk væk.
      */
     private fun openFan() {
+        val bv = bubble ?: return
         val evs = Content.events.filter { prefs.inBubble(it.id) }
-        val items = evs.map { if (it.tool != null) FanItem.Tool(it) else FanItem.Guide(it) }
-        val above = items.take((items.size + 1) / 2)
-        val below = items.drop(above.size)
-        val list = above + FanItem.Home + below + FanItem.Gear
-        val homeIdx = above.size
-
-        val root = FrameLayout(this)
-        root.setOnClickListener { closeFan(root) }
-        val side = if (onRight) -1f else 1f
-        val rho = dp(RHO); val step = dp(FAN_STEP); val half = dp(FAN_BUB) / 2f
-        // Piller stables lodret med fast afstand (de er for brede til halvcirklen uden at overlappe);
-        // Home står ud for boblen, og kolonnen buer ind mod boblen længere væk.
-        val pos = list.indices.map { i ->
-            val y = (i - homeIdx) * step
-            val k = (y / (2f * step)).coerceIn(-1f, 1f)
-            Pair(side * rho * (1f - k * k), y)
-        }
-        // Hold viften på skærmen: skub den lodret, hvis den ville gå ud over kanten.
-        val top = insets.top + dp(8) + half; val bottom = screenH - insets.bottom - dp(8) - half
-        val minY = pos.minOf { bubbleCy + it.second }; val maxY = pos.maxOf { bubbleCy + it.second }
-        val shift = when { minY < top -> top - minY; maxY > bottom -> bottom - maxY; else -> 0f }
-
-        val views = list.mapIndexed { i, item ->
-            Triple(fanButton(item, root), pos[i], dp(FAN_PILL_W) to dp(FAN_PILL_H))
-        }
-        val center = BubbleView(this).apply { discPx = bubble!!.discPx; mode = BubbleView.Mode.OPEN; setOnClickListener { closeFan(root) } }
-        views.forEach { (v, _, sz) -> root.addView(v, FrameLayout.LayoutParams(sz.first, sz.second)) }
-        root.addView(center, FrameLayout.LayoutParams(-2, -2))
-        showLayer(root)
+        val initIdx = prefs.lastWheelEvent?.let { id -> evs.indexOfFirst { it.id == id }.takeIf { it >= 0 } } ?: 0
+        var wheel: OrbitWheelView? = null
+        wheel = OrbitWheelView(
+            ctx = this,
+            events = evs,
+            initialIndex = initIdx,
+            onRight = onRight,
+            bubbleCx = bubbleCx,
+            bubbleCy = bubbleCy,
+            bubbleDiscPx = bv.discPx,
+            insetTop = insets.top,
+            insetBottom = insets.bottom,
+            onLaunch = { ev ->
+                prefs.lastWheelEvent = ev.id
+                if (ev.tool != null) startTool(ev.tool) else openGuide(ev)
+            },
+            onHome = { openApp(null) },
+            onSettings = { openSheet(false) },
+            onDismiss = { if (layer === wheel) closeLayer() },
+        )
+        showLayer(wheel)
         setMode(BubbleView.Mode.OPEN)
-        root.post {
-            val loc = IntArray(2); root.getLocationOnScreen(loc)
-            center.x = bubbleLp.x - loc[0].toFloat(); center.y = bubbleLp.y - loc[1].toFloat()
-            val edgePad = dp(8f)
-            views.forEachIndexed { i, (v, p, sz) ->
-                val w = sz.first.toFloat(); val h = sz.second.toFloat()
-                val startX = bubbleCx - w / 2f - loc[0]
-                val startY = bubbleCy - h / 2f - loc[1]
-                // En bred pille skal pege ind mod skærmens midte (og holdes inden for kanterne).
-                val targetX = if (w > dp(FAN_BUB)) {
-                    val raw = if (onRight) bubbleCx + p.first + half - w else bubbleCx + p.first - half
-                    raw.coerceIn(edgePad, screenW - edgePad - w) - loc[0]
-                } else {
-                    startX + p.first
-                }
-                val targetY = startY + p.second + shift
-                v.x = startX; v.y = startY
-                v.scaleX = 0.3f; v.scaleY = 0.3f; v.alpha = 0f
-                v.animate().x(targetX).y(targetY).scaleX(1f).scaleY(1f).alpha(1f)
-                    .setStartDelay(18L * abs(i - homeIdx)).setDuration(420).setInterpolator(OvershootInterpolator(1.4f)).start()
-            }
-        }
-    }
-
-    private fun closeFan(root: FrameLayout, then: (() -> Unit)? = null) {
-        if (root.tag == "closing") return
-        root.tag = "closing"
-        val loc = IntArray(2); root.getLocationOnScreen(loc)
-        for (i in 0 until root.childCount) {
-            val v = root.getChildAt(i)
-            if (v is BubbleView) continue
-            v.animate().x(bubbleCx - v.width / 2f - loc[0]).y(bubbleCy - v.height / 2f - loc[1]).scaleX(0.3f).scaleY(0.3f).alpha(0f)
-                .setStartDelay(0).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
-        }
-        main.postDelayed({ if (layer === root) closeLayer(); then?.invoke() }, 200)
-    }
-
-    /**
-     * Alle menupunkter er samme pille: ingen ramme og ingen elevation-skygge (den ville tegne omridset),
-     * og hele baggrunden fader ud mod højre, så pillen ikke har nogen højre kant. Et event med banner viser
-     * billedet i fuld højde, der fader langsomt ud bag navnet; de andre har deres ikon på billedets plads.
-     */
-    private fun fanButton(item: FanItem, root: FrameLayout): View {
-        val banner = (item as? FanItem.Tool)?.ev?.banner
-        val (icon, color) = when (item) {
-            is FanItem.Tool -> item.ev.icon to item.ev.color
-            is FanItem.Guide -> R.drawable.ic_guide to item.ev.color
-            FanItem.Home -> R.drawable.ic_home to Color.WHITE
-            FanItem.Gear -> R.drawable.ic_gear to Ui.ON
-        }
-        val label = when (item) {
-            is FanItem.Tool -> item.ev.name; is FanItem.Guide -> item.ev.name
-            FanItem.Home -> "Open App"; FanItem.Gear -> "Settings"
-        }
-        val bg = if (item == FanItem.Home) 0xF22A2458.toInt() else 0xF2181832.toInt()
-        return FrameLayout(this).apply {
-            background = Ui.bannerCard(this@HelperService, banner, bg, FAN_PILL_H / 2f,
-                fadeStart = 0.18f, fadeEnd = 1f, bgFadeFrom = 0.42f)
-            if (banner == null) {
-                addView(Ui.icon(this@HelperService, icon, color, 20),
-                    FrameLayout.LayoutParams(dp(20), dp(20), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dp(10) })
-            }
-            addView(Ui.text(this@HelperService, label, 12f, Color.WHITE, Ui.HEAVY).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                maxLines = 1
-                setPadding(dp(if (banner != null) 50 else 38), 0, dp(6), 0)
-                setShadowLayer(dp(3f), 0f, 0f, 0xCC000000.toInt())
-            }, FrameLayout.LayoutParams(-1, -1))
-            contentDescription = when (item) {
-                is FanItem.Tool -> item.ev.name; is FanItem.Guide -> item.ev.name + " guide"; FanItem.Home -> "Open App"; FanItem.Gear -> "Settings"
-            }
-            setOnClickListener {
-                closeFan(root) {
-                    when (item) {
-                        is FanItem.Tool -> item.ev.tool?.let { startTool(it) }
-                        is FanItem.Guide -> openGuide(item.ev)
-                        FanItem.Home -> openApp(null)
-                        FanItem.Gear -> openSheet(false)
-                    }
-                }
-            }
-        }
     }
 
     private fun openApp(eventId: String?) {
@@ -945,11 +849,6 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     companion object {
         const val TAG = "SoulsHelper"
         private val SCAN = Any()
-        private const val RHO = 60f
-        private const val FAN_BUB = 40
-        private const val FAN_PILL_W = 150
-        private const val FAN_PILL_H = 36
-        private const val FAN_STEP = 42f   // lodret afstand mellem pillernes midter (6 dp luft)
         /** Efter et tryk: spillet skal nå at reagere (tryk-ned meldes, før fingeren slipper). */
         private const val AFTER_TOUCH_MS = 150L
         /** Næste scanning, mens noget ændrer sig (lige over Androids grænse på ca. 3 billeder/s). */
