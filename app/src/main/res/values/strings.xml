@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Souls Helper</string>
-    <string name="service_label">Souls Helper bubble</string>
+    <string name="service_label">Souls Helper</string>
     <string name="service_description">Shows the Souls Helper bubble over the game. It takes screenshots of the game to read the board and draws hints on top. It never taps or plays for you.</string>
 </resources>

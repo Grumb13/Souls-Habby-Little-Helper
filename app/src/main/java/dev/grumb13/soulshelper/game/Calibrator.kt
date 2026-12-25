@@ -51,10 +51,10 @@ object Calibrator {
         return r in 88..120 && g in 74..106 && b in 56..88 && r - b in 22..42
     }
 
-    fun find(px: Pixels): BoardGrid? {
+    fun find(px: Pixels, minFrac: Float = MIN_RUN_FRAC): BoardGrid? {
         val w = px.width
         val h = px.height
-        val minLen = (w * 0.40f).toInt()
+        val minLen = (w * minFrac).toInt()
         val colRuns = IntArray(w) { x -> longestRun(h) { y -> isGap(px[x, y]) } }
         val rowRuns = IntArray(h) { y -> longestRun(w) { x -> isGap(px[x, y]) } }
         val xs = bestFour(centers(colRuns, minLen), w) ?: return null
@@ -106,6 +106,9 @@ object Calibrator {
         return all > 0 && hits * 2 >= all && freeSegments >= MIN_FREE_SEGMENTS
     }
 
+    /** En fuge skal være en ubrudt streg så lang (andel af billedbredden). 0,40 fandt brættet på 50 af 141
+     *  billeder fra en rigtig optagelse (glimmer og komprimering bryder fugerne), 0,20 på 102, uden fejlfund. */
+    private const val MIN_RUN_FRAC = 0.20f
     private const val SEGMENTS = 16
     private const val MIN_FREE_SEGMENTS = 10
 

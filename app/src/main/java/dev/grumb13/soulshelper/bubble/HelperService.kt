@@ -78,7 +78,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private var shownKey: String? = null
     private var shownRes: Detector.Result? = null   // aflæsningen bag det viste forslag (til genveje)
     private var pendingKey: String? = null
-    private var waitRuns = 0              // forhåndsvisning/dækket efter et tryk: vent stille så mange gange
+    private var blockRuns = 0             // aflæsninger i træk med tomme blok-bokse (uden forhåndsvisning)
+    private var hidden = false            // brættet kunne ikke ses: forslaget er skjult, men huskes ([shownKey])
+    private var coveredSince = 0L         // hvornår brættet forsvandt (langsommere scanning efter et stykke tid)
     private var touchAt = 0L              // tidspunkt for seneste tryk (til måling af svartid; nulstilles ved visning)
     private var lastTouch = 0L            // tidspunkt for seneste tryk (hurtig scanning et stykke tid efter)
     private var changes = 0               // ubekræftede ændringer i træk
@@ -603,12 +605,24 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         marks?.clear()
         setMode(BubbleView.Mode.BUSY)
         showHint("spin", "Lucky Puzzle · 1/3", "Checking the screen", "Looking for the 5×5 board")
-        val s = session
+        findBoard(t, session, 1)
+    }
+
+    /**
+     * Søger brættet fra bunden. Det mislykkes tit på et enkelt billede (glimmer, animation, blinkende
+     * forhåndsvisning; set i en rigtig optagelse), så vi prøver nogle billeder, før vi giver op.
+     */
+    private fun findBoard(t: ToolId, s: Int, attempt: Int) {
         capture(s, onFail = { code -> if (s == session) failStart(t, code) }) { px, ox, oy ->
             val g = Calibrator.find(px)
             main.post {
                 if (s != session) return@post
-                if (g == null) { refuse(t); return@post }
+                if (g == null) {
+                    if (attempt < START_TRIES) main.postDelayed({ if (s == session) findBoard(t, s, attempt + 1) }, START_RETRY_MS)
+                    else refuse(t)
+                    return@post
+                }
+                if (attempt > 1) Log.i(TAG, "board found on attempt $attempt")
                 grid = g
                 Log.i(TAG, "calibrated ${px.width}x${px.height}: x0=${g.x0} y0=${g.y0} pitch=${g.pitch}")
                 setMode(BubbleView.Mode.ACTIVE)
@@ -646,7 +660,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (layer == null) setMode(BubbleView.Mode.IDLE)
     }
 
-    private fun resetScanState() { shownKey = null; shownRes = null; pendingKey = null; changes = 0; waitRuns = 0 }
+    private fun resetScanState() { shownKey = null; shownRes = null; pendingKey = null; changes = 0; blockRuns = 0; hidden = false }
 
     private fun scheduleScan(delay: Long, reset: Boolean) {
         if (reset) resetScanState()
@@ -662,7 +676,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private fun onGameTouch() {
         touchEpoch++                      // et skærmbillede taget før trykket er forældet
         touchAt = SystemClock.uptimeMillis(); lastTouch = touchAt
-        waitRuns = 0; changes = 0; pendingKey = null
+        changes = 0; pendingKey = null
         scheduleScan(AFTER_TOUCH_MS, reset = false)
     }
 
@@ -710,18 +724,44 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
      * næste runde, og et tryk på vores kort eller boble melder ikke ACTION_OUTSIDE.
      */
     private fun onReading(g: BoardGrid, ox: Int, oy: Int, target: Int, res: Detector.Result?, sug: Suggestion?) {
-        // Forhåndsvisning (Cancel/Choose): forslaget står, så længe spilleren tænker. Kortvarigt
-        // dækket bræt lige efter et forslag (reward, animation): vent stille WAIT_RUNS gange.
-        if (res?.isPreview == true) { coveredRuns = 0; waitRuns = 0; scheduleScan(PREVIEW_MS, reset = false); return }
-        val covered = res == null && shownKey != null && shownKey != COVERED
-        if (covered && waitRuns < WAIT_RUNS) { waitRuns++; coveredRuns++; scheduleScan(CONFIRM_MS, reset = false); return }
-        if (!covered) waitRuns = 0
-        val key = if (res == null) COVERED else "$target ${res.key}"
-        coveredRuns = if (res == null) coveredRuns + 1 else 0
+        // Brættet kan ikke ses (reward-vindue, "Round Cleared", Notice, flip-animation, eller spilleren
+        // har forladt eventet): efter et øjeblik ryddes skærmen, og vi kigger roligt efter brættet.
+        if (res == null) {
+            if (coveredRuns++ == 0) coveredSince = SystemClock.uptimeMillis()
+            if (coveredRuns == HIDE_AFTER && !hidden) {
+                hidden = true; marks?.clear(); hideHint()
+                Log.i(TAG, "scan: board not visible, hint hidden")
+            }
+            pendingKey = null; changes = 0
+            val away = SystemClock.uptimeMillis() - coveredSince
+            scheduleScan(when { coveredRuns < WAIT_RUNS -> CONFIRM_MS; away < AWAY_AFTER_MS -> IDLE_MS; else -> AWAY_MS }, reset = false)
+            return
+        }
+        coveredRuns = 0
+        // Blok-boksene er tomme: forhåndsvisning (Cancel/Choose) eller en ny blok på vej ind. Brættet
+        // kan være malet eller midt i en animation, så det viste forslag bliver stående. Forhåndsvisningen
+        // pulserer og genkendes ikke altid; kun mange tomme aflæsninger i træk uden forhåndsvisning
+        // regnes som "ingen blok".
+        // (Uden denne regel sagde appen "Chest reached" midt i en forhåndsvisning, set i en rigtig optagelse.)
+        if (res.current == null) {
+            if (res.isPreview) blockRuns = 0
+            if (res.isPreview || blockRuns++ < WAIT_RUNS) { scheduleScan(if (res.isPreview) PREVIEW_MS else CONFIRM_MS, reset = false); return }
+        } else blockRuns = 0
+        val key = "$target ${res.key}"
+        // Brættet er tilbage uændret (vinduet lukket, eller spilleren er tilbage i eventet): vis igen straks.
+        if (hidden) {
+            hidden = false
+            if (key == shownKey) {
+                Log.i(TAG, "scan: board back unchanged")
+                pendingKey = null; changes = 0
+                showReading(g, ox, oy, target, res, sug)
+                scheduleScan(if (sug == Suggestion.Done) DONE_MS else IDLE_MS, reset = false); return
+            }
+        }
         // Et forventet skridt fra det viste (byt med Hold, Hold fyldt, en lovlig placering) vises
         // med det samme; der skal ikke en ekstra aflæsning til.
         val old = shownRes
-        val step = if (res != null && sug != null && old != null && key != shownKey && !res.isPreview) Transition.classify(old, res) else Transition.Kind.OTHER
+        val step = if (sug != null && old != null && key != shownKey) Transition.classify(old, res) else Transition.Kind.OTHER
         when {
             key == shownKey -> {
                 pendingKey = null; changes = 0
@@ -740,7 +780,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 if (changes++ < MAX_RUNS) { scheduleScan(CONFIRM_MS, reset = false); return }
                 // Ingen ro at få: fjern det gamle forslag hellere end at lade det stå og passe forkert.
                 Log.i(TAG, "scan: reading keeps changing, waiting")
-                pendingKey = null; changes = 0; shownKey = null
+                pendingKey = null; changes = 0; shownKey = null; shownRes = null
                 marks?.clear()
                 showHint("spin", "Lucky Puzzle", "Waiting for the board to settle", null)
                 scheduleScan(IDLE_MS, reset = false); return
@@ -753,13 +793,8 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         scheduleScan(if (sug == Suggestion.Done) DONE_MS else IDLE_MS, reset = false)
     }
 
-    private fun showReading(g: BoardGrid, ox: Int, oy: Int, target: Int, res: Detector.Result?, sug: Suggestion?) {
-        if (res == null || sug == null) {
-            marks?.clear()
-            showHint("err", "Lucky Puzzle", "Board is covered", "Waiting. Close the popup and tap the game")
-            Log.i(TAG, "scan: board covered")
-            return
-        }
+    private fun showReading(g: BoardGrid, ox: Int, oy: Int, target: Int, res: Detector.Result, sug: Suggestion?) {
+        if (sug == null) return
         if (!Board.isPossible(res.mask)) Log.w(TAG, "impossible board ${res.key}: misread tile, valuing with core ${Integer.toBinaryString(Board.core(res.mask))}")
         val since = if (touchAt > 0) " ${SystemClock.uptimeMillis() - touchAt} ms after touch" else ""
         Log.i(TAG, "scan ${res.key} suggestion=$sug$since")
@@ -914,8 +949,16 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         private const val AFTER_TOUCH_MS = 150L
         /** Næste scanning, mens noget ændrer sig (lige over Androids grænse på ca. 3 billeder/s). */
         private const val CONFIRM_MS = 350L
-        /** Forhåndsvisning eller dækket efter et tryk: så mange stille aflæsninger, før vi siger noget. */
+        /** Så mange hurtige aflæsninger (ca. 3 s) med tomme blok-bokse eller dækket bræt, før vi skruer ned. */
         private const val WAIT_RUNS = 8
+        /** Brættet væk så mange aflæsninger i træk (ca. 1 s): skjul forslaget. */
+        private const val HIDE_AFTER = 3
+        /** Brættet væk så længe: kig kun hvert [AWAY_MS] (spilleren er nok et andet sted i spillet). */
+        private const val AWAY_AFTER_MS = 60_000L
+        private const val AWAY_MS = 5000L
+        /** Så mange skærmbilleder (med [START_RETRY_MS] imellem) prøves, før start giver op. */
+        private const val START_TRIES = 6
+        private const val START_RETRY_MS = 250L
         /** Mens forhåndsvisningen står (tryk på Choose melder sig selv og scanner straks). */
         private const val PREVIEW_MS = 1000L
         /** Så længe efter et tryk scannes der hurtigt, selv om intet har ændret sig endnu. */
