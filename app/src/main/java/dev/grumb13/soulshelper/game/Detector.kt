@@ -10,7 +10,12 @@ object Detector {
      * skelner: true = der ER blokfarve i Hold, men ingen form passede. En ukendt Hold må aldrig
      * behandles som tom (så ville løseren sige "læg i Hold", og et tryk bytter i stedet).
      */
-    data class Result(val mask: Int, val current: Shape?, val hold: Shape?, val holdUnknown: Boolean = false) {
+    data class Result(val mask: Int, val current: Shape?, val hold: Shape?, val holdUnknown: Boolean = false, val preview: Int = 0) {
+        /**
+         * Spillets forhåndsvisning er fremme (et felt er valgt, Cancel/Choose vises): felterne er
+         * malet grønne og blok-boksene er skjult. Brættet må ikke aflæses i den tilstand.
+         */
+        val isPreview: Boolean get() = preview != 0 && current == null
         /** Kort tekst til log og til at se, om to scanninger er ens. */
         val key: String get() = buildString {
             for (r in 0 until Board.N) {
@@ -18,11 +23,17 @@ object Detector {
                 append('/')
             }
             append(" current=").append(current?.name).append(" hold=").append(if (holdUnknown) "?" else hold?.name)
+            if (preview != 0) append(" preview=").append(Integer.bitCount(preview))
         }
     }
 
     /** Andel blokfarvede pixels i Hold-boksen, over hvilken Hold regnes som fyldt (tom Hold: 0). */
     private const val HOLD_FILLED = 0.03f
+
+    // Spillets forhåndsvisning: ensartet grønne felter, ca. (66, 170, 146) (målt på telefonen).
+    private const val PR = 66.0
+    private const val PG = 170.0
+    private const val PB = 146.0
 
     // Uvendt kløverfelt: middelfarve (118, 89, 64), lille spredning (målt).
     private const val UR = 118.0
@@ -34,18 +45,22 @@ object Detector {
     private const val HOLD_L = 97f; private const val HOLD_T = 888f; private const val HOLD_R = 178f; private const val HOLD_B = 968f
 
     fun read(px: Pixels, g: BoardGrid): Result {
-        var mask = 0
+        var mask = 0; var preview = 0
         val half = (g.tileSize * 0.3f).toInt()
         for (r in 0 until Board.N) for (c in 0 until Board.N) {
             val x = g.cx(c).toInt()
             val y = g.cy(r).toInt()
-            if (!isUnflipped(px, x - half, y - half, x + half, y + half)) mask = mask or Board.bit(r, c)
+            when {
+                isUniform(px, x - half, y - half, x + half, y + half, UR, UG, UB) -> {}
+                isUniform(px, x - half, y - half, x + half, y + half, PR, PG, PB) -> preview = preview or Board.bit(r, c)
+                else -> mask = mask or Board.bit(r, c)
+            }
         }
         val cur = readShape(px, g.refX(CUR_L), g.refY(CUR_T), g.refX(CUR_R), g.refY(CUR_B))
         val hl = g.refX(HOLD_L); val ht = g.refY(HOLD_T); val hr = g.refX(HOLD_R); val hb = g.refY(HOLD_B)
         val hold = readShape(px, hl, ht, hr, hb, inset = 0.12f)
         val unknown = hold == null && tealFraction(px, hl, ht, hr, hb, 0.12f) >= HOLD_FILLED
-        return Result(mask, cur, hold, unknown)
+        return Result(mask, cur, hold, unknown, preview)
     }
 
     /** Andel blokfarvede pixels i boksen (med [inset] ind fra kanten). */
@@ -59,7 +74,8 @@ object Detector {
         return n.toFloat() / ((x1 - x0) * (y1 - y0))
     }
 
-    private fun isUnflipped(px: Pixels, x0: Int, y0: Int, x1: Int, y1: Int): Boolean {
+    /** Er feltet ensartet i farven (r0, g0, b0)? Uvendt kløverfelt og forhåndsvisning er det; vendte felter med ikoner ikke. */
+    private fun isUniform(px: Pixels, x0: Int, y0: Int, x1: Int, y1: Int, r0: Double, g0: Double, b0: Double): Boolean {
         var n = 0
         var sr = 0.0; var sg = 0.0; var sb = 0.0
         for (y in y0.coerceAtLeast(0) until y1.coerceAtMost(px.height))
@@ -76,7 +92,7 @@ object Detector {
                 val a = ((p shr 16) and 0xff) - mr; val b = ((p shr 8) and 0xff) - mg; val c = (p and 0xff) - mb
                 v += a * a + b * b + c * c
             }
-        val dist = sqrt((mr - UR) * (mr - UR) + (mg - UG) * (mg - UG) + (mb - UB) * (mb - UB))
+        val dist = sqrt((mr - r0) * (mr - r0) + (mg - g0) * (mg - g0) + (mb - b0) * (mb - b0))
         return dist < 25 && sqrt(v / n) < 25
     }
 

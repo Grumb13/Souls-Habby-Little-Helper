@@ -43,6 +43,7 @@ import dev.grumb13.soulshelper.game.Calibrator
 import dev.grumb13.soulshelper.game.Detector
 import dev.grumb13.soulshelper.game.Pixels
 import dev.grumb13.soulshelper.game.Solver
+import dev.grumb13.soulshelper.game.Transition
 import dev.grumb13.soulshelper.game.Suggestion
 import java.io.File
 import java.util.concurrent.Executors
@@ -75,7 +76,11 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private var capToken = 0
     /** Aflæsningen, der står på skærmen nu, og en ny, der venter på at blive bekræftet (kun main). */
     private var shownKey: String? = null
+    private var shownRes: Detector.Result? = null   // aflæsningen bag det viste forslag (til genveje)
     private var pendingKey: String? = null
+    private var waitRuns = 0              // forhåndsvisning/dækket efter et tryk: vent stille så mange gange
+    private var touchAt = 0L              // tidspunkt for seneste tryk (til måling af svartid; nulstilles ved visning)
+    private var lastTouch = 0L            // tidspunkt for seneste tryk (hurtig scanning et stykke tid efter)
     private var changes = 0               // ubekræftede ændringer i træk
     private var failures = 0              // mislykkede skærmbilleder i træk
     private var coveredRuns = 0           // "dækket" i træk (efter nogle stykker: kalibrér igen)
@@ -641,7 +646,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (layer == null) setMode(BubbleView.Mode.IDLE)
     }
 
-    private fun resetScanState() { shownKey = null; pendingKey = null; changes = 0 }
+    private fun resetScanState() { shownKey = null; shownRes = null; pendingKey = null; changes = 0; waitRuns = 0 }
 
     private fun scheduleScan(delay: Long, reset: Boolean) {
         if (reset) resetScanState()
@@ -650,14 +655,15 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     }
 
     /**
-     * Spilleren rørte skærmen: det gamle forslag passer måske ikke længere (et Hold-byt ville ellers
-     * stå og bede om at trykke Hold igen). Fjern det med det samme og aflæs på ny.
+     * Spilleren rørte skærmen. Forslaget bliver stående: mange tryk ændrer intet på brættet (vælge
+     * et felt, Confirm før blokken lander, reward-vinduet). Aflæs hurtigt og hold øje med, hvad der
+     * faktisk ændrede sig ([onReading]).
      */
     private fun onGameTouch() {
         touchEpoch++                      // et skærmbillede taget før trykket er forældet
-        marks?.clear()
-        showHint("spin", "Lucky Puzzle", "Checking your move", null)
-        scheduleScan(AFTER_TOUCH_MS, reset = true)
+        touchAt = SystemClock.uptimeMillis(); lastTouch = touchAt
+        waitRuns = 0; changes = 0; pendingKey = null
+        scheduleScan(AFTER_TOUCH_MS, reset = false)
     }
 
     private fun runOnWorker(job: () -> Unit) { if (!worker.isShutdown) runCatching { worker.execute(job) } }
@@ -679,8 +685,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             // prøv at finde det igen i stedet for at vente for evigt. Kun et frit bræt godtages.
             if (!free && recalibrate) Calibrator.find(px)?.takeIf { Calibrator.verify(px, it) }?.let { gg = it; free = true }
             val res = if (free) Detector.read(px, gg) else null
-            val sug = res?.let { Solver.suggest(it.mask, it.current, it.hold, target, table(target), it.holdUnknown) }
-            if (res != null && res.key != savedKey) { savedKey = res.key; saveDebug(px, res.key + "\nsuggestion=$sug") }
+            // Under forhåndsvisningen er felterne malet og blokkene skjult: ingen løsning (den kunne
+            // ellers fejlagtigt sige "færdig").
+            val sug = res?.takeUnless { it.isPreview }?.let { Solver.suggest(it.mask, it.current, it.hold, target, table(target), it.holdUnknown) }
             main.post {
                 if (s != session || grid == null) return@post
                 // Taget før spilleren rørte skærmen: onGameTouch har allerede bestilt en ny scanning.
@@ -689,6 +696,8 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 if (gg !== g) { grid = gg; Log.i(TAG, "recalibrated: x0=${gg.x0} y0=${gg.y0} pitch=${gg.pitch}") }
                 onReading(gg, ox, oy, target, res, sug)
             }
+            // Debug-billedet (langsomt: PNG) gemmes først, når forslaget er sendt til skærmen.
+            if (res != null && res.key != savedKey) { savedKey = res.key; saveDebug(px, res.key + "\nsuggestion=$sug") }
         }
     }
 
@@ -701,10 +710,31 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
      * næste runde, og et tryk på vores kort eller boble melder ikke ACTION_OUTSIDE.
      */
     private fun onReading(g: BoardGrid, ox: Int, oy: Int, target: Int, res: Detector.Result?, sug: Suggestion?) {
+        // Forhåndsvisning (Cancel/Choose): forslaget står, så længe spilleren tænker. Kortvarigt
+        // dækket bræt lige efter et forslag (reward, animation): vent stille WAIT_RUNS gange.
+        if (res?.isPreview == true) { coveredRuns = 0; waitRuns = 0; scheduleScan(PREVIEW_MS, reset = false); return }
+        val covered = res == null && shownKey != null && shownKey != COVERED
+        if (covered && waitRuns < WAIT_RUNS) { waitRuns++; coveredRuns++; scheduleScan(CONFIRM_MS, reset = false); return }
+        if (!covered) waitRuns = 0
         val key = if (res == null) COVERED else "$target ${res.key}"
         coveredRuns = if (res == null) coveredRuns + 1 else 0
+        // Et forventet skridt fra det viste (byt med Hold, Hold fyldt, en lovlig placering) vises
+        // med det samme; der skal ikke en ekstra aflæsning til.
+        val old = shownRes
+        val step = if (res != null && sug != null && old != null && key != shownKey && !res.isPreview) Transition.classify(old, res) else Transition.Kind.OTHER
         when {
-            key == shownKey -> { pendingKey = null; changes = 0 }
+            key == shownKey -> {
+                pendingKey = null; changes = 0
+                // Lige efter et tryk har spillet måske ikke reageret endnu: bliv ved med at kigge hurtigt.
+                if (SystemClock.uptimeMillis() - lastTouch < TOUCH_WINDOW_MS) { scheduleScan(CONFIRM_MS, reset = false); return }
+            }
+            step != Transition.Kind.OTHER -> {
+                Log.i(TAG, "scan: $step, shown at once")
+                pendingKey = null; changes = 0; shownKey = key; shownRes = res
+                showReading(g, ox, oy, target, res, sug)
+                // Kig én gang til snart: står det stille, falder vi til ro; ellers bekræftes som før.
+                scheduleScan(CONFIRM_MS, reset = false); return
+            }
             key != pendingKey -> {
                 pendingKey = key
                 if (changes++ < MAX_RUNS) { scheduleScan(CONFIRM_MS, reset = false); return }
@@ -716,19 +746,25 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 scheduleScan(IDLE_MS, reset = false); return
             }
             else -> {
-                pendingKey = null; changes = 0; shownKey = key
-                if (res == null || sug == null) {
-                    marks?.clear()
-                    showHint("err", "Lucky Puzzle", "Board is covered", "Waiting. Close the popup and tap the game")
-                    Log.i(TAG, "scan: board covered")
-                } else {
-                    if (!Board.isPossible(res.mask)) Log.w(TAG, "impossible board ${res.key}: misread tile, valuing with core ${Integer.toBinaryString(Board.core(res.mask))}")
-                    Log.i(TAG, "scan ${res.key} suggestion=$sug")
-                    show(g, ox, oy, res, sug, target)
-                }
+                pendingKey = null; changes = 0; shownKey = key; shownRes = res
+                showReading(g, ox, oy, target, res, sug)
             }
         }
         scheduleScan(if (sug == Suggestion.Done) DONE_MS else IDLE_MS, reset = false)
+    }
+
+    private fun showReading(g: BoardGrid, ox: Int, oy: Int, target: Int, res: Detector.Result?, sug: Suggestion?) {
+        if (res == null || sug == null) {
+            marks?.clear()
+            showHint("err", "Lucky Puzzle", "Board is covered", "Waiting. Close the popup and tap the game")
+            Log.i(TAG, "scan: board covered")
+            return
+        }
+        if (!Board.isPossible(res.mask)) Log.w(TAG, "impossible board ${res.key}: misread tile, valuing with core ${Integer.toBinaryString(Board.core(res.mask))}")
+        val since = if (touchAt > 0) " ${SystemClock.uptimeMillis() - touchAt} ms after touch" else ""
+        Log.i(TAG, "scan ${res.key} suggestion=$sug$since")
+        touchAt = 0
+        show(g, ox, oy, res, sug, target)
     }
 
     /** Skærmbillede mislykkedes under kørsel: prøv igen lidt senere; sig det først efter nogle gange. */
@@ -874,10 +910,16 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         private const val FAN_PILL_W = 150
         private const val FAN_PILL_H = 36
         private const val FAN_STEP = 42f   // lodret afstand mellem pillernes midter (6 dp luft)
-        /** Efter et tryk: lad spillets animation komme i gang, før vi kigger. */
-        private const val AFTER_TOUCH_MS = 450L
-        /** Bekræftelses-scanning af en ny aflæsning (over Androids grænse på ca. 3 billeder/s). */
-        private const val CONFIRM_MS = 400L
+        /** Efter et tryk: spillet skal nå at reagere (tryk-ned meldes, før fingeren slipper). */
+        private const val AFTER_TOUCH_MS = 150L
+        /** Næste scanning, mens noget ændrer sig (lige over Androids grænse på ca. 3 billeder/s). */
+        private const val CONFIRM_MS = 350L
+        /** Forhåndsvisning eller dækket efter et tryk: så mange stille aflæsninger, før vi siger noget. */
+        private const val WAIT_RUNS = 8
+        /** Mens forhåndsvisningen står (tryk på Choose melder sig selv og scanner straks). */
+        private const val PREVIEW_MS = 1000L
+        /** Så længe efter et tryk scannes der hurtigt, selv om intet har ændret sig endnu. */
+        private const val TOUCH_WINDOW_MS = 2000L
         private const val RETRY_MS = 350L
         /** Højst så mange ubekræftede ændringer i træk, før vi venter et sikkerhedsnet-interval. */
         private const val MAX_RUNS = 4
