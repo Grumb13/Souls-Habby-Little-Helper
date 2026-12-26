@@ -1,5 +1,6 @@
 package dev.grumb13.soulshelper.game
 
+import dev.grumb13.soulshelper.Slow
 import kotlin.math.abs
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -8,6 +9,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import org.junit.experimental.categories.Category
 
 /**
  * Uafhængig kontrol af tabellen og løseren med appens egne regler ([Board], [Shape]); intet her
@@ -48,8 +50,8 @@ class SolverLogicTest {
         for (i in 0 until t.states step 97) assertTrue(Board.isPossible(t.mask(i)))
     }
 
-    @Test fun tableCoversExactlyReachableBoards20() = checkCoverage(20)
-    @Test fun tableCoversExactlyReachableBoards25() = checkCoverage(25)
+    @Category(Slow::class) @Test fun tableCoversExactlyReachableBoards20() = checkCoverage(20)
+    @Category(Slow::class) @Test fun tableCoversExactlyReachableBoards25() = checkCoverage(25)
 
     /** Målets regnestykke skrevet ud igen, uafhængigt af [LuckyTable]: hvad et nået mål er værd. */
     private fun reward(t: LuckyTable, m: Int) = t.lineBonus * Board.fullLines(m) + t.tileBonus * (Board.count(m) - t.target)
@@ -102,15 +104,15 @@ class SolverLogicTest {
         println("T=$target Bellman worst error $worst")
     }
 
-    @Test fun tableIsOptimal20() = checkBellman(20)
-    @Test fun tableIsOptimal25() = checkBellman(25)
+    @Category(Slow::class) @Test fun tableIsOptimal20() = checkBellman(20)
+    @Category(Slow::class) @Test fun tableIsOptimal25() = checkBellman(25)
 
     /**
      * Midt i en runde og efter forkerte tryk: start fra brætter lavet med tilfældige (dårlige) træk
      * og tilfældig Hold, og spil derfra efter forslagene. Hvert forslag skal være lovligt, have et
      * tal fra tabellen, og i gennemsnit skal det faktiske antal træk passe med tabellens forudsigelse.
      */
-    @Test fun recomputesFromAnyMidRoundState() {
+    @Category(Slow::class) @Test fun recomputesFromAnyMidRoundState() {
         for (target in listOf(20, 25)) {
             val t = table(target); val rng = Random(5)
             var predicted = 0.0; var actual = 0.0; var starts = 0; var greedyActual = 0.0

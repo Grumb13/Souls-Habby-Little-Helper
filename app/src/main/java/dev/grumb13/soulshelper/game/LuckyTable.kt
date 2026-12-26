@@ -26,7 +26,21 @@ class LuckyTable private constructor(
     val target: Int, val stored: Int, private val masks: IntArray, private val values: CharArray, private val scale: Float,
     val lineBonus: Float, val tileBonus: Float, val dotCost: Float,
 ) {
-    private var endgame: Endgame? = null
+    /** 4-plads LRU over beregnede slutspil: undgår genberegning ved 1-frame glimt og delte efter-brætter. */
+    private val endgames = ArrayDeque<Endgame>(ENDGAME_CACHE)
+
+    private fun endgameFor(mask: Int): Endgame {
+        val idx = endgames.indexOfFirst { it.root and mask == it.root }
+        if (idx >= 0) {
+            val e = endgames.removeAt(idx)
+            endgames.addFirst(e)
+            return e
+        }
+        val e = Endgame(mask)
+        if (endgames.size >= ENDGAME_CACHE) endgames.removeLast()
+        endgames.addFirst(e)
+        return e
+    }
 
     /**
      * Værdien af et bræt, eller null hvis det ikke findes (kan ikke nås i spillet: fejlaflæsning).
@@ -35,20 +49,21 @@ class LuckyTable private constructor(
     fun w(mask: Int, hold: Shape): Float? {
         val n = Board.count(mask)
         if (n >= target) return done(mask)
-        if (n > stored) {
-            val e = endgame?.takeIf { it.root and mask == it.root } ?: Endgame(mask).also { endgame = it }
-            return e.w(mask, hold)
-        }
+        if (n > stored) return endgameFor(mask).w(mask, hold)
         val i = masks.binarySearch(mask)
         if (i < 0) return null
         return values[i * 5 + hold.ordinal].code / scale
     }
 
-    /** Regn slutspillet fra [mask] nu, hvis et træk herfra kan ende uden for filen. Gælder resten af runden. */
+    /**
+     * Hybrid slutspilsforberedelse: ved n >= [PREPARE_FROM] (10 → maks. 640 KB / 32k tilstande) regnes
+     * ét fælles slutspil for resten af runden. Ved n <= 9 (fx 8 + 5 = 13) springes forberedelse over,
+     * så kun de få faktiske n_after >= 13-kandidater beregnes dovent (maks. 82 KB, ~37× hurtigere ved n = 8).
+     */
     fun prepare(mask: Int) {
         val n = Board.count(mask)
-        if (n + MAX_CELLS <= stored || n >= target) return
-        if (endgame?.let { it.root and mask == it.root } != true) endgame = Endgame(mask)
+        if (n < PREPARE_FROM || n + MAX_CELLS <= stored || n >= target) return
+        endgameFor(mask)
     }
 
     /** Værdien af et nået mål: kun belønningerne tæller. */
@@ -120,6 +135,8 @@ class LuckyTable private constructor(
         private const val MAGIC = 0x4C504B32
         /** Største blok: så mange felter kan ét træk vende. */
         private const val MAX_CELLS = 5
+        private const val PREPARE_FROM = 10
+        private const val ENDGAME_CACHE = 4
         /**
          * Flip All: 160 billetter pr. uvendt felt mod 200 for en placering (højst 2400, som først nås
          * ved 15 uvendte). Samme priser i begge events og i runde 1 og 10 på vores skærmbilleder.

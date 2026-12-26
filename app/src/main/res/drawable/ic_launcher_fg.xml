@@ -11,7 +11,7 @@
             </gradient>
         </aapt:attr>
     </path>
-    <group android:translateX="30" android:translateY="28" android:scaleX="1" android:scaleY="1">
+    <group android:translateX="30" android:translateY="32.5" android:scaleX="1" android:scaleY="1">
     <path android:pathData="M24 4c3 7 12 11 12 22a12 12 0 0 1-24 0c0-6 3-9 5-12 0 4 2 6 4 7-1-7 1-12 3-17z">
         <aapt:attr name="android:fillColor">
             <gradient android:type="linear" android:startX="24" android:startY="4" android:endX="24" android:endY="38">

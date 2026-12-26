@@ -58,8 +58,8 @@ class PetMemory {
             val idx = seen.indices.filter { seen[it] >= 0 }
             val moved = idx.any { partner[it] >= 0 && partner[it] != seen[it] }
             val other = idx.count { faces[it]?.sameMotif(cards[it]) == false } > idx.size / 2
-            // Alt kan kun ligge åbent under spillet, når næsten alle par er fundet.
-            val restarted = played && done.size < clear * 2 - 4
+            // Alt kan kun ligge åbent under spillet, når næsten alle par er fundet (og faktisk kendt).
+            val restarted = played && (done.size < clear * 2 - 4 || faces.count { it != null } < clear * 2 - 4)
             if (moved || other || restarted) { forget(); played = false }
             for (i in idx) if (!sure[i]) { faces[i] = cards[i]; sure[i] = true }
             if (!played) return state(Phase.LOOK, cards.indices.toSet(), cards)
@@ -69,14 +69,28 @@ class PetMemory {
 
         val open = cards.indices.filterTo(HashSet()) { !isBack[it] }
         val anyBack = open.size < cards.size
-        // Alle kort er vendt om igen, efter at par var fundet: en ny runde.
+        // Alle kort ligger med bagsiden op, efter at flere par var fundet: ny runde. Ét par: se closeAgain.
         if (open.isEmpty() && done.size >= 4) forget()
-        closeAgain(isBack)
+        closeAgain(isBack, ::stable)
+
+        val partnerNow = partners()
+        fun elsewhere(i: Int, j: Int) =
+            faces.indices.any { k -> k != i && k != j && faces[k]?.sameMotif(cards[i]) == true }
+        // Et kendt par, hvor begge ligger åbne og ligner hinanden (fx gråtonet eller med flueben efter match),
+        // må ikke tolkes som fremmede/nye kort og slette hukommelsen.
+        fun matchEffect(i: Int): Boolean {
+            val j = partnerNow[i]
+            return j >= 0 && j in open && !cards[i].flat && !cards[j].flat &&
+                cards[i].same(cards[j]) && !elsewhere(i, j) && !elsewhere(j, i)
+        }
 
         // Mange ukendte billeder på én gang er ikke kort, spilleren har vendt, men noget, der ligger ovenpå.
         // Undtagen tydelige par, der ligger stille: de var fundet, før vi så med.
         fun foundBefore(i: Int) = anyBack && seen[i] >= 0 && faces[i] == null && faces[seen[i]] == null && stable(i) && stable(seen[i])
-        val strange = open.filter { !cards[it].flat && it !in done && faces[it]?.sameMotif(cards[it]) != true && !foundBefore(it) }
+        val strange = open.filter {
+            !cards[it].flat && it !in done && faces[it]?.sameMotif(cards[it]) != true &&
+                !foundBefore(it) && !matchEffect(it)
+        }
         if (strange.size > MAX_STRANGE) {
             // Midt i vendingen efter nedtællingen ser alle kort fremmede ud i et billede eller to: blink ikke.
             val turning = !played && strangeRuns++ < 2 && faces.any { it != null }
@@ -88,22 +102,33 @@ class PetMemory {
 
         // Et par er fundet, når begge kort har ligget åbne (eller er væk) i to aflæsninger.
         val partner = partners()
-        done.removeAll { isBack[it] }
-        val both = open.filterTo(HashSet()) { partner[it] >= 0 && partner[it] in open && stable(it) }
+        // Et lukket par bliver stående, til closeAgain har set det to gange; ellers ville det blive foreslået igen.
+        done.removeAll { isBack[it] && (partner[it] < 0 || partner[it] !in done) }
+        val both = open.filterTo(HashSet()) { partner[it] >= 0 && partner[it] in open && stable(it) && stable(partner[it]) }
         done += both intersect maybeDone
         maybeDone = both
-        // En tom plads, mens der stadig ligger kort: parret blev fundet, før vi så med.
-        if (anyBack) done += open.filter { cards[it].flat && stable(it) }
+        // Tomme pladser, mens der stadig ligger kort: kun tilføj i par (eller kendte makkere), så done aldrig bliver ulige.
+        if (anyBack) {
+            val flats = open.filter { it !in done && cards[it].flat && stable(it) }
+            val pairFlats = flats.filter { i ->
+                val p = partner[i]
+                (p >= 0 && (p in done || p in flats))
+            }
+            if (pairFlats.isNotEmpty()) done += pairFlats
+            val remFlats = flats.filter { it !in done }
+            if (remFlats.size % 2 == 0) done += remFlats
+        }
         return state(if (done.size == cards.size) Phase.DONE else Phase.PLAY, open, cards)
     }
 
     /**
-     * Et fundet par bliver ikke vendt om. Sker det for ét par, var det ikke et par: foreslå det ikke igen.
+     * Et fundet par bliver ikke vendt om. Sker det for ét par (stabilt), var det ikke et par: foreslå det ikke igen.
      * Sker det for flere på én gang, er det en ny runde.
      */
-    private fun closeAgain(isBack: BooleanArray) {
+    private fun closeAgain(isBack: BooleanArray, stable: (Int) -> Boolean) {
         val partner = partners()
-        val closed = done.filter { isBack[it] && partner[it] >= 0 }.map { minOf(it, partner[it]) to maxOf(it, partner[it]) }.toSet()
+        val closed = done.filter { isBack[it] && stable(it) && partner[it] >= 0 }
+            .map { minOf(it, partner[it]) to maxOf(it, partner[it]) }.toSet()
         if (closed.size > 1) { forget(); return }
         for (p in closed) { rejected += p; done -= p.first; done -= p.second; maybeDone = emptySet() }
     }
@@ -169,7 +194,7 @@ class PetMemory {
             at
         }
         val out = IntArray(best.size) { i -> best[i].takeIf { it >= 0 && best[it] == i } ?: -1 }
-        val rest = out.indices.filter { out[it] < 0 }
+        val rest = out.indices.filter { out[it] < 0 && it !in done }
         if (rest.size == 2 && !no(rest[0], rest[1])) { out[rest[0]] = rest[1]; out[rest[1]] = rest[0] }
         return out
     }

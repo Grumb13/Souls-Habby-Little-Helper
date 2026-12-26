@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
     android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <!-- Flammen går fra y=4 til 38 og rykkes ned, så den står midt i en rund skive. -->
+    <group android:translateY="2.5">
     <path android:pathData="M24 4c3 7 12 11 12 22a12 12 0 0 1-24 0c0-6 3-9 5-12 0 4 2 6 4 7-1-7 1-12 3-17z">
         <aapt:attr name="android:fillColor">
             <gradient android:type="linear" android:startX="24" android:startY="4" android:endX="24" android:endY="38">
@@ -18,4 +20,5 @@
             </gradient>
         </aapt:attr>
     </path>
+    </group>
 </vector>

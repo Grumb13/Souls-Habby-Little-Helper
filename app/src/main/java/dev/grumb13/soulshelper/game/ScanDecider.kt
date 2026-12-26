@@ -99,7 +99,7 @@ class ScanDecider(private val target: Int) {
         val key = "$target ${res.key}"
         val same = key == lastKey
         lastKey = key
-        if (res.isPreview || res.preview != 0) lastPreviewAt = now
+        if (res.isPreview) lastPreviewAt = now
 
         if (res.current == null) {
             val preview = res.isPreview || now - lastPreviewAt < PREVIEW_MEMORY_MS
@@ -110,6 +110,7 @@ class ScanDecider(private val target: Int) {
                 // Kortet skiftes én gang, og kun når forhåndsvisningen ses i dette billede.
                 val s = shownSug
                 if (res.isPreview && s != null && shownKey != null && !hidden && !previewShown) { previewShown = true; return Step.Preview(s, delay) }
+                if (res.isPreview && waitShown) return hide(Reason.STALE, delay)
                 return Step.Keep(delay)
             }
             pendingKey = null; changes = 0
@@ -159,7 +160,7 @@ class ScanDecider(private val target: Int) {
             if (++changes > MAX_RUNS) {
                 // Læsningen bliver ved med at skifte: ryd det gamle, vis "vent", behold [shownRes]
                 // som udgangspunkt for Transition, og kig igen om [CONFIRM_MS].
-                pendingKey = null; changes = 0; shownKey = null; shownSug = null; hidden = true; waitShown = true
+                pendingKey = null; changes = 0; shownKey = null; shownSug = null; hidden = true; waitShown = true; previewShown = false
                 return Step.Settle(CONFIRM_MS)
             }
             if (!hidden) return hide(Reason.STALE, CONFIRM_MS)
@@ -186,7 +187,7 @@ class ScanDecider(private val target: Int) {
     }
 
     private fun hide(reason: Reason, delay: Long): Step {
-        hidden = true; waitShown = false
+        hidden = true; waitShown = false; previewShown = false
         return Step.Hide(reason, delay)
     }
 

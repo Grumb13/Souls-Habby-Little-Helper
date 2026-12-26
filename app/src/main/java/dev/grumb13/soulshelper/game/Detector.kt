@@ -59,6 +59,8 @@ object Detector {
             }
         }
         val cur = readShape(px, g.refX(CUR_L), g.refY(CUR_T), g.refX(CUR_R), g.refY(CUR_B))
+        // Når en aktuel blok ses i bakken, er ingen forhåndsvisning åben: et meget grønt vendt ikon er stadig vendt (mask).
+        if (cur != null && preview != 0) { mask = mask or preview; preview = 0 }
         val hl = g.refX(HOLD_L); val ht = g.refY(HOLD_T); val hr = g.refX(HOLD_R); val hb = g.refY(HOLD_B)
         val hold = readShape(px, hl, ht, hr, hb, inset = 0.12f)
         val unknown = hold == null && tealFraction(px, hl, ht, hr, hb, 0.12f) >= HOLD_FILLED
@@ -177,7 +179,7 @@ object Detector {
                         known++; if (isTeal(p)) teal++
                     }
                 // Mest dækket (glimt, eller vores prik på et system-skærmbillede): cellen er neutral.
-                val frac = if (known * 10 < all * 4) 0.5f else teal.toFloat() / known
+                val frac = if (known == 0 || known * 10 < all * 4) 0.5f else teal.toFloat() / known
                 score += if ((rr to cc) in shape.pattern) frac else 1f - frac
             }
             score /= rows * cols

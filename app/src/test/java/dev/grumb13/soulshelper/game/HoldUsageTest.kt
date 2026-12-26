@@ -1,7 +1,9 @@
 package dev.grumb13.soulshelper.game
 
+import dev.grumb13.soulshelper.Slow
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import kotlin.random.Random
 
 /**
@@ -37,7 +39,7 @@ class HoldUsageTest {
         return v[0].toDouble()
     }
 
-    @Test fun holdIsUsedAndPaysOff() {
+    @Category(Slow::class) @Test fun holdIsUsedAndPaysOff() {
         for (target in listOf(20, 25)) {
             val t = table(target); val rng = Random(7)
             var games = 0; var moves = 0; var flips = 0.0; var holdMoves = 0; var putInHold = 0

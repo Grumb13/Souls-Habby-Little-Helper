@@ -43,22 +43,31 @@ data class BoardGrid(val x0: Float, val y0: Float, val pitch: Float) {
  * så stregerne forsvinder, og så returneres null: værktøjet starter ikke på en forkert skærm.
  */
 object Calibrator {
-    /** Brættets baggrund/fuge-farve ≈ (104, 90, 72), målt. */
+    /**
+     * Brættets baggrund/fuge-farve ≈ (104, 90, 72). Farveforhold (divideret med r) gør detektionen
+     * robust mod ±25 % lysstyrke, Extra Dim og farveprofiler, uden at overlappe de brune felter (122,91,65).
+     */
     private fun isGap(p: Int): Boolean {
         val r = (p shr 16) and 0xff
         val g = (p shr 8) and 0xff
         val b = p and 0xff
-        return r in 88..120 && g in 74..106 && b in 56..88 && r - b in 22..42
+        if (r !in 65..150 || r <= g || g <= b) return false
+        val rg = (r - g).toFloat() / r
+        val gb = (g - b).toFloat() / r
+        val rb = (r - b).toFloat() / r
+        return rg in 0.08f..0.21f && gb in 0.11f..0.25f && rb in 0.21f..0.43f
     }
 
     fun find(px: Pixels, minFrac: Float = MIN_RUN_FRAC): BoardGrid? {
         val w = px.width
         val h = px.height
-        val minLen = (w * minFrac).toInt()
-        val colRuns = IntArray(w) { x -> longestRun(h) { y -> isGap(px[x, y]) } }
-        val rowRuns = IntArray(h) { y -> longestRun(w) { x -> isGap(px[x, y]) } }
-        val xs = bestFour(centers(colRuns, minLen), w) ?: return null
-        val ys = bestFour(centers(rowRuns, minLen), w) ?: return null
+        val effW = minOf(w, (h * 9f / 16f).toInt()).coerceAtLeast(1)
+        val minLen = (effW * minFrac).toInt()
+        val gapTol = maxOf(2, Math.round(effW / 270f))
+        val colRuns = IntArray(w) { x -> longestRun(h, gapTol) { y -> isGap(px[x, y]) } }
+        val rowRuns = IntArray(h) { y -> longestRun(w, gapTol) { x -> isGap(px[x, y]) } }
+        val xs = bestFour(centers(colRuns, minLen, gapTol), effW) ?: return null
+        val ys = bestFour(centers(rowRuns, minLen, gapTol), effW) ?: return null
         val px1 = (xs.last() - xs.first()) / 3f
         val py1 = (ys.last() - ys.first()) / 3f
         if (abs(px1 - py1) > px1 * 0.04f) return null
@@ -106,32 +115,47 @@ object Calibrator {
         return all > 0 && hits * 2 >= all && freeSegments >= MIN_FREE_SEGMENTS
     }
 
+    /**
+     * Strengere end [verify]: brættets fire yderkanter skal også ses. Et gitter præcis ét felt forskudt rammer stadig
+     * nok fuger til [verify], så det her kræves, før en kalibrering gemmes eller genbruges.
+     */
+    fun sits(px: Pixels, g: BoardGrid): Boolean = verify(px, g) && listOf(0, Board.N).all { k ->
+        val gx = (g.x0 + (k - 0.5f) * g.pitch).toInt()
+        val gy = (g.y0 + (k - 0.5f) * g.pitch).toInt()
+        fun seen(gap: (Float) -> Boolean) = (0 until EDGE_POINTS).count { gap((it + 0.5f) / EDGE_POINTS) } >= EDGE_POINTS * EDGE_SEEN
+        fun at(x: Int, y: Int) = x in 0 until px.width && y in 0 until px.height && isGap(px[x, y])
+        seen { at(gx, (g.top + (g.bottom - g.top) * it).toInt()) } && seen { at((g.left + (g.right - g.left) * it).toInt(), gy) }
+    }
+
     /** En fuge skal være en ubrudt streg så lang (andel af billedbredden). 0,40 fandt brættet på 50 af 141
      *  billeder fra en rigtig optagelse (glimmer og komprimering bryder fugerne), 0,20 på 102, uden fejlfund. */
     private const val MIN_RUN_FRAC = 0.20f
     private const val SEGMENTS = 16
     private const val MIN_FREE_SEGMENTS = 10
+    private const val EDGE_POINTS = 100
+    /** Målt på seks skærmbilleder: de rigtige kanter giver 52-100 %, linjen ét felt udenfor højst 27 %. */
+    private const val EDGE_SEEN = 0.4f
 
-    /** Længste sammenhængende stræk, hvor små huller på op til 2 px tolereres (antialiasing). */
-    private inline fun longestRun(n: Int, hit: (Int) -> Boolean): Int {
+    /** Længste sammenhængende stræk, hvor små huller på op til [maxMiss] px tolereres (antialiasing). */
+    private inline fun longestRun(n: Int, maxMiss: Int, hit: (Int) -> Boolean): Int {
         var best = 0
         var cur = 0
         var miss = 0
         for (i in 0 until n) {
-            if (hit(i)) { cur += 1 + miss; miss = 0 } else if (cur > 0 && miss < 2) miss++ else { cur = 0; miss = 0 }
+            if (hit(i)) { cur += 1 + miss; miss = 0 } else if (cur > 0 && miss < maxMiss) miss++ else { cur = 0; miss = 0 }
             if (cur > best) best = cur
         }
         return best
     }
 
     /** Midten af hver gruppe af nabo-linjer, der er lange nok. */
-    private fun centers(runs: IntArray, minLen: Int): List<Float> {
+    private fun centers(runs: IntArray, minLen: Int, mergeDist: Int): List<Float> {
         val out = ArrayList<Float>()
         var start = -1
         var last = -1
         for (i in runs.indices) {
             if (runs[i] < minLen) continue
-            if (start >= 0 && i - last <= 2) last = i else {
+            if (start >= 0 && i - last <= mergeDist) last = i else {
                 if (start >= 0) out.add((start + last) / 2f)
                 start = i; last = i
             }

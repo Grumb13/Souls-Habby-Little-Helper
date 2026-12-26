@@ -15,6 +15,11 @@ over the game and gives suggestions. It never taps for you.
 - **Pet Memory**: remembers the cards during the countdown and marks the matching pairs.
 - **Magic Bingo**: reads the 5×5 board and marks the slot that gives the most bingos on average.
   Every way the rest of the board can go is worked through, assuming the game's own slots are random.
+- **Mimic Capture**: marks the next tile to bomb. It looks for a plan that always traps the mimic and
+  keeps as many tiles as possible inside.
+- **Sweet Gift**: shows which two rewards to swap before you draw, on the normal and the Golden Board.
+- **Find a Hero**: follows the hero card while the cards are shuffled and marks it at the end. Keep the
+  event at its slowest speed.
 
 More events will be added over time.
 
@@ -22,7 +27,10 @@ More events will be added over time.
 
 - An Android **accessibility service** takes screenshots of the game window and draws hints in an
   overlay on top of it.
-- It has no gesture permission and never sends taps. The app requests no other permissions.
+- It has no gesture permission and never sends taps.
+- **Find a Hero** needs to see the cards move, so it uses Android's screen recording while it runs.
+  Android asks you every time. The pictures stay in memory and are never saved. This is the only use of
+  the two foreground service permissions in the manifest.
 - Everything runs on the phone. Nothing is sent anywhere.
 
 ## Install
@@ -41,6 +49,8 @@ Plain Android SDK (no AndroidX), Kotlin, Gradle.
 ```sh
 ./gradlew assembleDebug testDebugUnitTest
 ```
+
+Slow tests are skipped by default. Add `-Pfull` to run them all.
 
 Release builds are signed with a key outside the repository:
 

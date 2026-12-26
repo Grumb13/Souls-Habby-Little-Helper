@@ -2,6 +2,7 @@ package dev.grumb13.soulshelper
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.grumb13.soulshelper.game.SavedGrid
 
 /** Indstillinger delt mellem appen og boble-tjenesten (samme proces, samme fil). */
 class Prefs(ctx: Context) {
@@ -10,10 +11,15 @@ class Prefs(ctx: Context) {
     var bubbleOn by flag("bubble_on", true)
     var onlySouls by flag("only_souls", true)
     var luckyFull by flag("lucky_full", false)          // false = mål 80 %, true = hele brættet
+    var sweetGold by flag("sweet_gold", false)          // Sweet Gift: false = Golden Gate først, true = guldfelterne
     var hintBottom by flag("hint_bottom", false)
     var bubbleSize by int("bubble_size", 1)              // 0 = S, 1 = M, 2 = L
     var idleAlpha by int("idle_alpha", 90)               // procent
-    var bubbleX by int("bubble_x", -1)                   // -1 = venstre kant
+    val bubbleX by int("bubble_x", -1)                   // kun fra udgaver før bubble_right
+    /** Boblens kant. Null: aldrig gemt. */
+    var bubbleRight: Boolean?
+        get() = if (sp.contains("bubble_right")) sp.getBoolean("bubble_right", false) else null
+        set(v) = sp.edit().apply { if (v == null) remove("bubble_right") else putBoolean("bubble_right", v) }.apply()
     var bubbleY by int("bubble_y", -1)
     var lastWheelEvent: String?
         get() = sp.getString("last_wheel_event", null)
@@ -25,6 +31,13 @@ class Prefs(ctx: Context) {
     /** Er værktøjets indstillinger foldet ud (appen og boblen deler tilstanden). */
     fun toolOpen(id: String) = sp.getBoolean("tool_open_$id", false)
     fun setToolOpen(id: String, open: Boolean) = sp.edit().putBoolean("tool_open_$id", open).apply()
+
+    /** Værktøjets gemte kalibrering. Null: der kalibreres ved næste start. */
+    fun savedGrid(t: ToolId): SavedGrid? = SavedGrid.parse(sp.getString("calib_${t.name}", null))
+    fun setSavedGrid(t: ToolId, g: SavedGrid?) {
+        if (g == null) sp.edit().remove("calib_${t.name}").apply()
+        else if (g != savedGrid(t)) sp.edit().putString("calib_${t.name}", g.encode()).apply()
+    }
 
     val luckyTarget get() = if (luckyFull) 25 else 20
     val bubbleDp get() = intArrayOf(44, 52, 60)[bubbleSize.coerceIn(0, 2)]

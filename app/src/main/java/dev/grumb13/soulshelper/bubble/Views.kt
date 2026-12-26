@@ -1,5 +1,8 @@
 package dev.grumb13.soulshelper.bubble
 
+import dev.grumb13.soulshelper.game.Mimic
+import dev.grumb13.soulshelper.game.Bingo
+import android.graphics.PointF
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -20,13 +23,19 @@ import dev.grumb13.soulshelper.R
 import dev.grumb13.soulshelper.Ui
 import dev.grumb13.soulshelper.Ui.dp
 import dev.grumb13.soulshelper.game.BingoGrid
+import dev.grumb13.soulshelper.game.SweetGift
+import dev.grumb13.soulshelper.game.SweetGiftGrid
 import dev.grumb13.soulshelper.game.Board
 import dev.grumb13.soulshelper.game.BoardGrid
+import dev.grumb13.soulshelper.game.MimicGrid
 import dev.grumb13.soulshelper.game.PetGrid
 import dev.grumb13.soulshelper.game.PetMemory
 import dev.grumb13.soulshelper.game.Shape
 import dev.grumb13.soulshelper.game.Suggestion
 import kotlin.math.sin
+
+/** En skjult visning skal ikke tegne 60 gange i sekundet. */
+private fun ValueAnimator?.run(visible: Boolean) { if (visible) this?.resume() else this?.pause() }
 
 /** Hovedboblen. Tegnes selv, så tilstandene (hvile, åben, arbejder, kører) kan animeres. */
 class BubbleView(ctx: Context) : View(ctx) {
@@ -52,6 +61,9 @@ class BubbleView(ctx: Context) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var phase = 0f
     private var anim: ValueAnimator? = null
+    private var gradW = -1; private var gradH = -1; private var gradR = -1f
+    private var fillGrad: LinearGradient? = null
+    private var idleGrad: RadialGradient? = null
 
     override fun onMeasure(w: Int, h: Int) {
         val s = (discPx + 2 * pad).toInt()
@@ -70,6 +82,7 @@ class BubbleView(ctx: Context) : View(ctx) {
     }
 
     override fun onDetachedFromWindow() { anim?.cancel(); anim = null; super.onDetachedFromWindow() }
+    override fun onVisibilityAggregated(v: Boolean) { super.onVisibilityAggregated(v); anim.run(v) }
 
     override fun onDraw(c: Canvas) {
         val cx = width / 2f; val cy = height / 2f; val r = discPx / 2f
@@ -83,16 +96,20 @@ class BubbleView(ctx: Context) : View(ctx) {
             c.drawCircle(cx, cy, r + context.dp(3f) + context.dp(3f) * k, p)
             p.style = Paint.Style.FILL
         }
+        if (gradW != width || gradH != height || gradR != r) {
+            gradW = width; gradH = height; gradR = r
+            fillGrad = LinearGradient(cx - r, cy - r, cx + r, cy + r, Ui.GRAD, null, Shader.TileMode.CLAMP)
+            idleGrad = RadialGradient(cx - r * 0.3f, cy - r * 0.44f, r * 1.4f, 0xFF2A2850.toInt(), 0xFF121126.toInt(), Shader.TileMode.CLAMP)
+        }
         // Skygge
         p.color = 0x66000000
         c.drawCircle(cx, cy + context.dp(2f), r, p)
         // Skive (alfa nulstilles: en shader arver ellers skyggens gennemsigtighed)
         p.color = Color.BLACK
-        p.shader = if (filled) LinearGradient(cx - r, cy - r, cx + r, cy + r, Ui.GRAD, null, Shader.TileMode.CLAMP)
-        else RadialGradient(cx - r * 0.3f, cy - r * 0.44f, r * 1.4f, 0xFF2A2850.toInt(), 0xFF121126.toInt(), Shader.TileMode.CLAMP)
+        p.shader = if (filled) fillGrad else idleGrad
         c.drawCircle(cx, cy, r, p)
         // Kant
-        p.shader = LinearGradient(cx - r, cy - r, cx + r, cy + r, Ui.GRAD, null, Shader.TileMode.CLAMP)
+        p.shader = fillGrad
         p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(1.5f); p.alpha = 180
         c.drawCircle(cx, cy, r - context.dp(0.75f), p)
         p.shader = null; p.alpha = 255; p.style = Paint.Style.FILL
@@ -152,7 +169,100 @@ class MarkView(ctx: Context) : View(ctx) {
         startAnim(1400, true)
     }
 
-    fun clear() { bingoGrid = null; petGrid = null; pets = null; grid = null; sug = null; calibrating = false; stopAnim(); invalidate() }
+    private var mimicGrid: MimicGrid? = null
+    private var mimicCell = 0
+
+    /** Mimic Capture: feltet, der skal bombes. */
+    fun showMimic(g: MimicGrid, ox: Float, oy: Float, cell: Int) {
+        clear()
+        mimicGrid = g; mimicCell = cell; this.ox = ox; this.oy = oy
+        startAnim(1400, true)
+    }
+
+    private var sweetGrid: SweetGiftGrid? = null
+    private var sweetSwap = SweetGift.Swap(0, 0)
+
+    /** Sweet Gift: de to felter, der skal bytte plads. */
+    fun showSweet(g: SweetGiftGrid, ox: Float, oy: Float, swap: SweetGift.Swap) {
+        clear()
+        sweetGrid = g; sweetSwap = swap; this.ox = ox; this.oy = oy
+        startAnim(1400, true)
+    }
+
+    private fun drawSweet(c: Canvas, g: SweetGiftGrid) {
+        val ax = g.x(sweetSwap.from); val ay = g.y(sweetSwap.from)
+        val bx = g.x(sweetSwap.to); val by = g.y(sweetSwap.to)
+        tileMark(c, ax, ay, g.half, 5f * g.scale)
+        tileMark(c, bx, by, g.half, 5f * g.scale)
+        // Stregen går fra prik til prik, så parret også ses, når felterne ligger langt fra hinanden.
+        val d = kotlin.math.hypot(bx - ax, by - ay)
+        if (d > 0f) {
+            val ux = (bx - ax) / d; val uy = (by - ay) / d; val gap = context.dp(14f)
+            p.shader = null; p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+            for (k in 0..1) {
+                p.strokeWidth = context.dp(if (k == 0) 6f else 3f); p.color = if (k == 0) 0x990B0B1A.toInt() else Color.WHITE
+                c.drawLine(ax + ux * gap, ay + uy * gap, bx - ux * gap, by - uy * gap, p)
+            }
+        }
+        tapDot(c, ax, ay); tapDot(c, bx, by)
+    }
+
+    private var hero: android.graphics.RectF? = null
+    private var heroSure = true
+
+    /** Find a Hero: kortet med helten. Midten holdes fri, for mærket kommer med på optagelsen. */
+    fun showHero(card: android.graphics.RectF, sure: Boolean) {
+        clear()
+        hero = card; heroSure = sure; ox = 0f; oy = 0f
+        startAnim(1400, true)
+    }
+
+    private fun drawHero(c: Canvas, r: android.graphics.RectF) {
+        val col = if (heroSure) Ui.CYAN else 0xFFFFB45C.toInt()
+        val rad = r.width() * 0.08f; val grow = context.dp(3f) + context.dp(3f) * sin(t * Math.PI.toFloat())
+        p.shader = null; p.style = Paint.Style.STROKE
+        p.strokeWidth = context.dp(8f); p.color = Ui.withAlpha(col, 70)
+        c.drawRoundRect(r.left - grow, r.top - grow, r.right + grow, r.bottom + grow, rad, rad, p)
+        p.strokeWidth = context.dp(3f); p.color = col
+        c.drawRoundRect(r, rad, rad, p)
+    }
+
+    private var tiles: List<PointF>? = null
+    private var tileW = 0f
+    private var tileH = 0f
+
+    /** Kalibreringen af Magic Bingo og Mimic Capture: et kort omrids af hvert målt felt. */
+    fun showCalibration(g: BingoGrid, ox: Float, oy: Float) =
+        showTiles(List(Bingo.CELLS) { PointF(g.x(it), g.y(it)) }, g.half, g.half, null, ox, oy)
+
+    fun showCalibration(g: SweetGiftGrid, ox: Float, oy: Float) =
+        showTiles(List(SweetGift.CELLS) { PointF(g.x(it), g.y(it)) }, g.half, g.half, null, ox, oy)
+
+    fun showCalibration(g: MimicGrid, ox: Float, oy: Float) =
+        showTiles(List(Mimic.CELLS) { PointF(g.x(it), g.y(it)) }, MimicGrid.HALF_W * g.scale, MimicGrid.HALF_H * g.scale, g, ox, oy)
+
+    private fun showTiles(at: List<PointF>, w: Float, h: Float, mimic: MimicGrid?, ox: Float, oy: Float) {
+        clear()
+        tiles = at; tileW = w; tileH = h; hexTiles = mimic != null; this.ox = ox; this.oy = oy
+        startAnim(1000, false)
+    }
+    private var hexTiles = false
+
+    private fun drawTiles(c: Canvas, at: List<PointF>) {
+        p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(1.5f)
+        val a = if (t < 0.2f) t / 0.2f else if (t < 0.6f) 1f else (1f - t) / 0.4f
+        p.color = Ui.withAlpha(Ui.CYAN, (a * 230).toInt())
+        for (o in at) if (hexTiles) { hexagon(o.x, o.y, tileW, tileH); c.drawPath(hex, p) }
+        else c.drawRoundRect(o.x - tileW, o.y - tileH, o.x + tileW, o.y + tileH, tileW * 0.22f, tileW * 0.22f, p)
+    }
+
+    private fun hexagon(x: Float, y: Float, w: Float, h: Float) {
+        hex.rewind()
+        hex.moveTo(x - w, y); hex.lineTo(x - w / 2, y - h); hex.lineTo(x + w / 2, y - h)
+        hex.lineTo(x + w, y); hex.lineTo(x + w / 2, y + h); hex.lineTo(x - w / 2, y + h); hex.close()
+    }
+
+    fun clear() { hero = null; tiles = null; sweetGrid = null; mimicGrid = null; bingoGrid = null; petGrid = null; pets = null; grid = null; sug = null; calibrating = false; stopAnim(); invalidate() }
 
     fun showCalibration(g: BoardGrid, ox: Float, oy: Float) {
         clear()
@@ -161,6 +271,7 @@ class MarkView(ctx: Context) : View(ctx) {
     }
 
     fun showSuggestion(g: BoardGrid, ox: Float, oy: Float, s: Suggestion?) {
+        clear()
         grid = g; this.ox = ox; this.oy = oy; sug = s; calibrating = false
         // Kun prikken/felterne pulserer; "færdig" og "ingen blok" tegner intet, så ingen 60 fps-animation.
         if (s is Suggestion.Place || s is Suggestion.PutInHold) startAnim(1400, true) else { stopAnim(); invalidate() }
@@ -171,23 +282,29 @@ class MarkView(ctx: Context) : View(ctx) {
         anim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = ms; interpolator = LinearInterpolator()
             if (loop) repeatCount = ValueAnimator.INFINITE
-            addUpdateListener { t = it.animatedValue as Float; invalidate() }
+            // En kalibrering er kun et glimt: ryd den til sidst, så hjørnerne ikke bliver stående.
+            addUpdateListener { t = it.animatedValue as Float; if (!loop && t >= 1f) { tiles = null; if (calibrating) { calibrating = false; grid = null } }; invalidate() }
             start()
         }
     }
 
     private fun stopAnim() { anim?.cancel(); anim = null }
     override fun onDetachedFromWindow() { stopAnim(); super.onDetachedFromWindow() }
+    override fun onVisibilityAggregated(v: Boolean) { super.onVisibilityAggregated(v); anim.run(v) }
 
     override fun onDraw(c: Canvas) {
         val pg = petGrid
         val g = grid
         val bg = bingoGrid
-        if (g == null && pg == null && bg == null) return
+        val mg = mimicGrid
+        val ts = tiles
+        val hr = hero
+        val sg = sweetGrid
+        if (hr == null && g == null && pg == null && bg == null && mg == null && ts == null && sg == null) return
         getLocationOnScreen(loc)
         c.save()
         c.translate(ox - loc[0], oy - loc[1])
-        if (bg != null) drawBingo(c, bg) else if (pg != null) drawPets(c, pg) else if (g == null) Unit else if (calibrating) drawCalibration(c, g) else drawSuggestion(c, g)
+        if (hr != null) drawHero(c, hr) else if (ts != null) drawTiles(c, ts) else if (sg != null) drawSweet(c, sg) else if (mg != null) drawMimic(c, mg) else if (bg != null) drawBingo(c, bg) else if (pg != null) drawPets(c, pg) else if (g == null) Unit else if (calibrating) drawCalibration(c, g) else drawSuggestion(c, g)
         c.restore()
     }
 
@@ -196,6 +313,32 @@ class MarkView(ctx: Context) : View(ctx) {
         tileMark(c, x, y, h, 7f * g.scale)
         tapDot(c, x, y)
     }
+
+    private fun drawMimic(c: Canvas, g: MimicGrid) {
+        val x = g.x(mimicCell); val y = g.y(mimicCell); val w = MimicGrid.HALF_W * g.scale; val h = MimicGrid.HALF_H * g.scale
+        if (mimicGradW != w || mimicGradH != h) {
+            mimicGradW = w; mimicGradH = h
+            mimicGrad = LinearGradient(-w, -h, w, h, MARK_GRAD, null, Shader.TileMode.CLAMP)
+        }
+        hexagon(0f, 0f, w, h)
+        c.save()
+        c.translate(x, y)
+        p.style = Paint.Style.FILL
+        p.color = Color.BLACK
+        p.shader = mimicGrad
+        c.drawPath(hex, p)
+        p.shader = null
+        p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(2f); p.color = 0xE6AAEBFF.toInt()
+        c.drawPath(hex, p)
+        c.restore()
+        tapDot(c, x, y)
+    }
+    private val hex = android.graphics.Path()
+    private val calibRect = RectF()
+    private var tileGradH = -1f
+    private var tileGrad: LinearGradient? = null
+    private var mimicGradW = -1f; private var mimicGradH = -1f
+    private var mimicGrad: LinearGradient? = null
 
     private fun drawPets(c: Canvas, g: PetGrid) {
         val st = pets ?: return
@@ -230,6 +373,8 @@ class MarkView(ctx: Context) : View(ctx) {
     private companion object {
         /** Seks tydeligt forskellige farver; tallet gælder også uden farvesyn. */
         val PET_COLORS = intArrayOf(0xFFFFD65C.toInt(), 0xFF33D3EE.toInt(), 0xFFFF7AC6.toInt(), 0xFF7CF08A.toInt(), 0xFFFF9A4D.toInt(), 0xFFC9B3FF.toInt())
+        val MARK_GRAD = intArrayOf(0x668B5CFF, 0x6633D3EE)
+        val SCAN_GRAD = intArrayOf(0, Ui.CYAN, 0)
     }
 
     private fun drawCalibration(c: Canvas, g: BoardGrid) {
@@ -246,11 +391,12 @@ class MarkView(ctx: Context) : View(ctx) {
         val y = g.top + (g.bottom - g.top) * (t / 0.65f).coerceAtMost(1f)
         p.style = Paint.Style.FILL
         p.color = Color.BLACK
-        p.shader = LinearGradient(g.left, 0f, g.right, 0f, intArrayOf(0, Ui.CYAN, 0), null, Shader.TileMode.CLAMP)
+        p.shader = LinearGradient(g.left, 0f, g.right, 0f, SCAN_GRAD, null, Shader.TileMode.CLAMP)
         p.alpha = (255 * (1f - t * 0.8f)).toInt()
         c.drawRect(g.left, y - context.dp(1f), g.right, y + context.dp(1f), p)
         p.shader = null; p.alpha = 255
-        corners(c, RectF(g.left, g.top, g.right, g.bottom))
+        calibRect.set(g.left, g.top, g.right, g.bottom)
+        corners(c, calibRect)
     }
 
     private fun corners(c: Canvas, b: RectF) {
@@ -288,14 +434,21 @@ class MarkView(ctx: Context) : View(ctx) {
 
     /** Et markeret felt: [h] er den halve sidelængde. */
     private fun tileMark(c: Canvas, x: Float, y: Float, h: Float, rad: Float) {
+        if (tileGradH != h) {
+            tileGradH = h
+            tileGrad = LinearGradient(-h, -h, h, h, MARK_GRAD, null, Shader.TileMode.CLAMP)
+        }
+        c.save()
+        c.translate(x, y)
         p.style = Paint.Style.FILL
         p.color = Color.BLACK   // fuld alfa, ellers arver shaderen forrige farves gennemsigtighed
-        p.shader = LinearGradient(x - h, y - h, x + h, y + h, intArrayOf(0x668B5CFF, 0x6633D3EE), null, Shader.TileMode.CLAMP)
-        c.drawRoundRect(x - h, y - h, x + h, y + h, rad, rad, p)
+        p.shader = tileGrad
+        c.drawRoundRect(-h, -h, h, h, rad, rad, p)
         p.shader = null
         p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(2f); p.color = 0xE6AAEBFF.toInt()
         val i = p.strokeWidth / 2
-        c.drawRoundRect(x - h + i, y - h + i, x + h - i, y + h - i, rad, rad, p)
+        c.drawRoundRect(-h + i, -h + i, h - i, h - i, rad, rad, p)
+        c.restore()
     }
 
     private fun tapDot(c: Canvas, x: Float, y: Float) {
@@ -323,6 +476,7 @@ class HintCard(ctx: Context) : LinearLayout(ctx) {
     private val big = Ui.text(ctx, "", 14f, Ui.ON, Ui.BOLD)
     private val sub = Ui.text(ctx, "", 12f, Ui.MUTED)
     private val right = FrameLayout(ctx)
+    private var spinning = false
 
     init {
         orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -338,31 +492,44 @@ class HintCard(ctx: Context) : LinearLayout(ctx) {
 
     /** [kind]: "spin", "ok", "err", "shape". [action] vises som knap til højre, [gain] som "+N". */
     fun show(kind: String, label: String, title: String, subtitle: String?, shape: Shape? = null, gain: Int? = null,
-             action: String? = null, onAction: (() -> Unit)? = null) {
+             action: String? = null, onAction: (() -> Unit)? = null, onClose: (() -> Unit)? = null) {
         val err = kind == "err"
         background = Ui.rounded(context, Ui.PANEL, 18f, if (err) 0x73FF7A8A else Ui.LINE)
-        tile.removeAllViews()
-        tile.background = if (err) Ui.rounded(context, 0x29FF7A8A, 11f) else Ui.gradient(context, 11f)
-        val inner: View = when (kind) {
-            "spin" -> Spinner(context)
-            "err" -> Ui.icon(context, R.drawable.ic_alert, Ui.RED, 22)
-            "shape" -> MiniShape(context, shape)
-            else -> Ui.icon(context, R.drawable.ic_check, Color.WHITE, 18)
+        // Hjulet får lov at køre videre, når kun teksten skifter.
+        if (kind != "spin" || !spinning) {
+            tile.removeAllViews()
+            tile.background = if (err) Ui.rounded(context, 0x29FF7A8A, 11f) else Ui.gradient(context, 11f)
+            val inner: View = when {
+                kind == "spin" -> Spinner(context)
+                err -> Ui.icon(context, R.drawable.ic_alert, Ui.RED, 22)
+                kind == "shape" && shape != null -> MiniShape(context, shape)
+                kind == "shape" -> Ui.icon(context, R.drawable.ic_lucky, Color.WHITE, 20)
+                else -> Ui.icon(context, R.drawable.ic_check, Color.WHITE, 18)
+            }
+            tile.addView(inner, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         }
-        tile.addView(inner, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        spinning = kind == "spin"
         small.text = label.uppercase()
         big.text = title
         sub.text = subtitle ?: ""
         sub.visibility = if (subtitle == null) View.GONE else View.VISIBLE
         right.removeAllViews()
         when {
-            action != null -> right.addView(Ui.button(context, action, "sec", small = true) { onAction?.invoke() })
+            // Kortet tager imod tryk, når det har en knap, så det skal også kunne lukkes.
+            action != null -> right.addView(Ui.horizontal(context).apply {
+                addView(Ui.button(context, action, "sec", small = true) { onAction?.invoke() })
+                addView(Ui.icon(context, R.drawable.ic_close, Ui.MUTED, 40).apply {
+                    val q = context.dp(11); setPadding(q, q, q, q); contentDescription = "Close"
+                    setOnClickListener { onClose?.invoke() }
+                })
+            })
             gain != null -> right.addView(GainText(context, "+$gain"))
         }
     }
 
     private class Spinner(ctx: Context) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = ctx.dp(2.5f) }
+        private val rect = RectF()
         private var a = 0f
         private val anim = ValueAnimator.ofFloat(0f, 360f).apply {
             duration = 800; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
@@ -372,10 +539,11 @@ class HintCard(ctx: Context) : LinearLayout(ctx) {
         override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(context.dp(20), context.dp(20))
         override fun onAttachedToWindow() { super.onAttachedToWindow(); anim.start() }
         override fun onDetachedFromWindow() { anim.cancel(); super.onDetachedFromWindow() }
+        override fun onVisibilityAggregated(v: Boolean) { super.onVisibilityAggregated(v); anim.run(v) }
         override fun onDraw(c: Canvas) {
-            val i = p.strokeWidth; val r = RectF(i, i, width - i, height - i)
-            p.color = 0x40FFFFFF; c.drawOval(r, p)
-            p.color = Color.WHITE; c.drawArc(r, a, 100f, false, p)
+            val i = p.strokeWidth; rect.set(i, i, width - i, height - i)
+            p.color = 0x40FFFFFF; c.drawOval(rect, p)
+            p.color = Color.WHITE; c.drawArc(rect, a, 100f, false, p)
         }
     }
 

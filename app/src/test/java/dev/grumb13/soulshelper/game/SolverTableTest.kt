@@ -1,11 +1,13 @@
 package dev.grumb13.soulshelper.game
 
+import dev.grumb13.soulshelper.Slow
 import java.io.File
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.experimental.categories.Category
 
 /** Den eksakte tabel fra assets: startværdi, fuld dækning og simuleret gennemsnit mod grådig. */
 class SolverTableTest {
@@ -39,7 +41,7 @@ class SolverTableTest {
         return (1..games).sumOf { play(rng, target, table) } / games
     }
 
-    @Test fun startValuesMatchExactDp() {
+    @Category(Slow::class) @Test fun startValuesMatchExactDp() {
         val e20 = Shape.entries.map { table(20).w(0, it)!! }.average()
         val e25 = Shape.entries.map { table(25).w(0, it)!! }.average()
         // Mål 20: 5,5063 placeringer minus belønningerne for 4,40 linjer og 0,50 ekstra felter.
@@ -48,21 +50,21 @@ class SolverTableTest {
         assertEquals(7.558296 + 0.1652 * table(25).dotCost, e25, 1e-3)
     }
 
-    @Test fun tableBeatsGreedy20() {
+    @Category(Slow::class) @Test fun tableBeatsGreedy20() {
         val exact = mean(20, table(20)); val greedy = mean(20, null)
         println("T=20 exact $exact greedy $greedy")
         assertEquals(5.51, exact, 0.2)
         assertTrue(exact < greedy)
     }
 
-    @Test fun tableBeatsGreedy25() {
+    @Category(Slow::class) @Test fun tableBeatsGreedy25() {
         val exact = mean(25, table(25)); val greedy = mean(25, null)
         println("T=25 exact $exact greedy $greedy")
         assertEquals(7.56, exact, 0.2)
         assertTrue(exact < greedy - 0.5)
     }
 
-    @Test fun recoversAfterNonOptimalMoves() {
+    @Category(Slow::class) @Test fun recoversAfterNonOptimalMoves() {
         // Brættet efter vilkårlige (grådige) træk skal stadig findes i tabellen.
         val rng = Random(3)
         repeat(60) {

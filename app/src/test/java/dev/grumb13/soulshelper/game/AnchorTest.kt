@@ -1,8 +1,10 @@
 package dev.grumb13.soulshelper.game
 
+import dev.grumb13.soulshelper.Slow
 import kotlin.random.Random
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.experimental.categories.Category
 
 /**
  * Prikken (feltet, spilleren trykker på) skal stå på et uvendt felt, når et lige så godt træk tillader
@@ -40,7 +42,7 @@ class AnchorTest {
         return flippedDot to places
     }
 
-    @Test fun dotRarelyOnFlippedTile() {
+    @Category(Slow::class) @Test fun dotRarelyOnFlippedTile() {
         // Tilfældige stillinger (værre end dem, forslagene selv fører til, se PolicyValueTest). De
         // resterende er dem, hvor et uvendt felt ville koste mere end [LuckyTable.dotCost].
         for ((t, pct) in listOf(20 to 3, 25 to 10)) {

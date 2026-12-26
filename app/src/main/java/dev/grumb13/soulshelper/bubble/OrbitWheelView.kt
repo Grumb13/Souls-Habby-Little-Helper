@@ -8,10 +8,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RadialGradient
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
@@ -28,7 +27,9 @@ import dev.grumb13.soulshelper.Ui
 import dev.grumb13.soulshelper.Ui.dp
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -40,6 +41,7 @@ import kotlin.math.sin
  * - Det valgte event i midten (0°) forstørres og åbner en svævende fokus-kapsel med direkte start.
  * - Træk lodret for at dreje hjulet med inerti og haptiske klik; tryk på et nabo-ikon for at
  *   dreje det ind i fokus; tryk på fokus-kapslen (eller midter-orben) for at starte.
+ * - Båndet kører i ring: et ikon, der forlader den ene ende af buen, dukker straks op i den anden (men ses aldrig begge steder).
  * - Spejler automatisk til højre skærmkant og holder hele buen inde i sikker zone ved top/bund.
  */
 class OrbitWheelView(
@@ -52,6 +54,7 @@ class OrbitWheelView(
     private val bubbleDiscPx: Float,
     private val insetTop: Int,
     private val insetBottom: Int,
+    private val insetSide: Int,
     private val onLaunch: (Event) -> Unit,
     private val onHome: () -> Unit,
     private val onSettings: () -> Unit,
@@ -66,35 +69,41 @@ class OrbitWheelView(
     private val icClose = ctx.getDrawable(R.drawable.ic_close)!!.mutate().apply { setTint(Color.WHITE) }
     private val icHome = ctx.getDrawable(R.drawable.ic_home)!!.mutate().apply { setTint(Color.WHITE) }
     private val icGear = ctx.getDrawable(R.drawable.ic_gear)!!.mutate().apply { setTint(Ui.ON) }
-    private val icPlay = ctx.getDrawable(R.drawable.ic_play)!!.mutate().apply { setTint(Color.WHITE) }
-    private val icGuide = ctx.getDrawable(R.drawable.ic_guide)!!.mutate().apply { setTint(Color.WHITE) }
     private val eventIcons: List<Drawable> = events.map { ev ->
         ctx.getDrawable(ev.icon)!!.mutate().apply { setTint(ev.color) }
     }
     // Samme pille som før hjulet: banneret i fuld højde, ingen ramme, og hele baggrunden fader ud
     // væk fra orben (Ui.bannerCard). Højre skærmkant tegnes spejlvendt, så faden peger væk fra navet.
     private val capsuleBgs: List<Drawable> = events.map { ev ->
-        Ui.bannerCard(ctx, ev.banner, CARD_BG, PILL_H_DP / 2f, fadeStart = 0.18f, fadeEnd = 1f, bgFadeFrom = 0.42f)
+        Ui.bannerCard(ctx, ev.banner, CARD_BG, PILL_H_DP / 2f, fadeStart = 0.24f, fadeEnd = 0.62f, bgFadeFrom = 0.62f)
     }
-    private val chipBg: Drawable = Ui.bannerCard(ctx, null, CARD_BG, CHIP_H_DP / 2f, bgFadeFrom = 0.55f)
+    private val chipBgs: List<Drawable> = events.map { Ui.bannerCard(ctx, null, CARD_BG, CHIP_H_DP / 2f, bgFadeFrom = 0.55f) }
     private val bannerW: List<Float> = events.map { ev ->
         ev.banner?.let { val b = Ui.bitmap(ctx, it); ctx.dp(PILL_H_DP) * b.width / b.height.toFloat() } ?: 0f
     }
-    private val bounds = Rect()
+    // Farveovergange laves én gang og flyttes/skaleres med lærredet i stedet for at blive lavet i hvert billede.
+    private val auras = events.map { RadialGradient(0f, 0f, 1f, intArrayOf(Ui.withAlpha(it.color, 115), 0), null, Shader.TileMode.CLAMP) }
+    private val hubGrad = (bubbleDiscPx / 2f).let { LinearGradient(-it, -it, it, it, Ui.GRAD, null, Shader.TileMode.CLAMP) }
+    private val arcGrad = LinearGradient(0f, -1f, 0f, 1f, intArrayOf(0x0033D3EE, Ui.withAlpha(0x00AADFFF, 170), 0x0033D3EE),
+        floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+    private val arcMatrix = Matrix()
 
     // Geometri i pixels
-    private val arcR = ctx.dp(116f)
-    private val satOffsetY = ctx.dp(56f)
-    private val satR = ctx.dp(18f)
-    private val focusR = ctx.dp(26f)
-    private val orbBaseR = ctx.dp(19f)
+    // Oval bue: fladere vandret, så midten ligger tæt på skærmkanten, mens top og bund bliver, hvor de er.
+    private val arcR = ctx.dp(100f)    // lodret
+    private val arcRx = bubbleDiscPx / 2f + ctx.dp(44f)   // vandret; følger luk-boblens størrelse, så fokus-orben går fri
+    private val satOffsetY = bubbleDiscPx / 2f + ctx.dp(22f)
+    private val satR = ctx.dp(15.5f)
+    private val focusR = ctx.dp(22f)
+    private val orbBaseR = ctx.dp(16.5f)
     private val pillH = ctx.dp(PILL_H_DP)
-    private val pillW = ctx.dp(202f)
+    private val pillW = ctx.dp(222f)
     private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
 
     // Tilstand
     private var openT = 0f
     private var closing = false
+    // Plads på båndet. Den vokser frit i begge retninger; eventAt() oversætter en plads til et event.
     private var scroll = initialIndex.coerceIn(0, (events.size - 1).coerceAtLeast(0)).toFloat()
     private var lastTickIdx = scroll.roundToInt()
     private var openAnim: ValueAnimator? = null
@@ -110,18 +119,24 @@ class OrbitWheelView(
     // Beregnede hit-områder (opdateres i onDraw / layout)
     private val loc = IntArray(2)
     private val capsuleRect = RectF()
-    private val clipPath = Path()
-    private val tmpRect = RectF()
-    private val srcRect = Rect()
     private val arcRect = RectF()
     private val hitOrbs = ArrayList<HitOrb>(events.size)
 
-    private data class HitOrb(val index: Int, val x: Float, val y: Float, val r: Float, val labelRect: RectF?)
+    private data class HitOrb(val slot: Int, val x: Float, val y: Float, val r: Float, val labelRect: RectF?)
+
+    private fun eventAt(slot: Int) = slot.mod(events.size)
+
+    // Buen viser højst én omgang, så intet event ses to steder: når et ikon toner ud i den ene ende, toner
+    // det frem i den anden. Ved 2 og 4 events ligger det bageste ikon lige på skellet; vinduet rykkes
+    // derfor en kvart plads, så det altid vises nederst i stedet for slet ikke.
+    private val halfSpan = minOf(EDGE_SLOTS, events.size / 2f)
+    private val spanShift = if (events.size == 2 || events.size == 4) 0.25f else 0f
+    private val edgeFadeSlots = when { events.size >= 6 -> 0.9f; spanShift > 0f -> 0.25f; else -> 0.5f }
 
     private val side get() = if (onRight) -1f else 1f
     private val localBubbleCx get() = bubbleCx - loc[0]
     private val localBubbleCy get() = bubbleCy - loc[1]
-    private val hubX get() = if (onRight) width - context.dp(30f) else context.dp(30f)
+    private val hubX get() = if (onRight) width - insetSide - context.dp(30f) else insetSide + context.dp(30f)
     private val hubY: Float get() {
         val margin = arcR + context.dp(26f)
         val lo = insetTop + margin
@@ -131,10 +146,10 @@ class OrbitWheelView(
 
     init {
         textPaint.typeface = Ui.HEAVY
-        textPaint.textSize = ctx.dp(14.5f)
-        subPaint.textSize = ctx.dp(10.5f)
+        textPaint.textSize = ctx.dp(TITLE_DP)
+        subPaint.textSize = ctx.dp(10f)
         chipPaint.typeface = Ui.BOLD
-        chipPaint.textSize = ctx.dp(10.5f)
+        chipPaint.textSize = ctx.dp(10f)
     }
 
     override fun onAttachedToWindow() {
@@ -165,7 +180,10 @@ class OrbitWheelView(
             interpolator = DecelerateInterpolator()
             addUpdateListener { openT = it.animatedValue as Float; invalidate() }
             addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(a: Animator) { cancelled = true }
                 override fun onAnimationEnd(a: Animator) {
+                    if (cancelled) return
                     onDismiss()
                     then?.invoke()
                 }
@@ -191,10 +209,11 @@ class OrbitWheelView(
 
         // 2. Tynd lysende bue (Floating Air Arc)
         val curR = arcR * (0.35f + 0.65f * t)
+        val curRx = arcRx * (0.35f + 0.65f * t)
         val arcCx = hx - side * context.dp(16f)
         val startDeg = if (onRight) 104f else -76f
         val sweepDeg = 152f
-        arcRect.set(arcCx - curR, hy - curR, arcCx + curR, hy + curR)
+        arcRect.set(arcCx - curRx, hy - curR, arcCx + curRx, hy + curR)
 
         p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
         // Blød aura-glød langs buen
@@ -204,11 +223,9 @@ class OrbitWheelView(
         // Skarp 1.6dp lyslinje med blød fade i enderne
         p.strokeWidth = context.dp(1.6f)
         p.color = Color.BLACK
-        p.shader = LinearGradient(
-            0f, hy - curR, 0f, hy + curR,
-            intArrayOf(0x0033D3EE, Ui.withAlpha(0x00AADFFF, (fade * 170).toInt()), 0x0033D3EE),
-            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
-        )
+        arcMatrix.setScale(1f, curR.coerceAtLeast(1f)); arcMatrix.postTranslate(0f, hy)
+        arcGrad.setLocalMatrix(arcMatrix)
+        p.shader = arcGrad; p.alpha = (fade * 255).toInt()
         c.drawArc(arcRect, startDeg, sweepDeg, false, p)
         p.shader = null
 
@@ -220,25 +237,34 @@ class OrbitWheelView(
         // 4. Event-orbs langs buen + fokus-kapsel
         hitOrbs.clear()
         capsuleRect.setEmpty()
-        if (events.isEmpty()) return
+        if (events.isEmpty()) {
+            chipPaint.color = Ui.withAlpha(0x00ECEAF8, (fade * 240).toInt())
+            chipPaint.textAlign = if (onRight) Paint.Align.RIGHT else Paint.Align.LEFT
+            val x = hx + side * (bubbleDiscPx / 2f + context.dp(26f))
+            c.drawText("Everything is hidden from the bubble", x, hy - context.dp(3f), chipPaint)
+            c.drawText("Turn events on under Tools in the app", x, hy + context.dp(12f), chipPaint)
+            return
+        }
 
-        val focusIdx = scroll.roundToInt().coerceIn(0, events.lastIndex)
+        val focusSlot = scroll.roundToInt()
+        val mid = scroll + spanShift
+        val slots = ceil(mid - halfSpan).toInt()..floor(mid + halfSpan).toInt()
 
         // Tegn naboer først og fokus-orb sidst (så den altid ligger forrest)
         for (pass in 0..1) {
-            for (i in events.indices) {
-                val isFocus = (i == focusIdx)
+            for (slot in slots) {
+                val i = eventAt(slot)
+                val isFocus = (slot == focusSlot)
                 if ((pass == 0 && isFocus) || (pass == 1 && !isFocus)) continue
 
-                val delta = i - scroll
+                val delta = slot - scroll
                 val deg = delta * SLOT_DEG
-                if (abs(deg) > 84f) continue
 
                 val rad = deg * (PI / 180.0)
-                val ox = arcCx + side * curR * cos(rad).toFloat()
+                val ox = arcCx + side * curRx * cos(rad).toFloat()
                 val oy = hy + curR * sin(rad).toFloat()
                 val closeness = (1f - abs(delta)).coerceIn(0f, 1f)
-                val edgeFade = (1f - ((abs(deg) - 52f) / 32f).coerceIn(0f, 1f)) * fade
+                val edgeFade = ((halfSpan - abs(slot - mid)) / edgeFadeSlots).coerceIn(0f, 1f) * fade
                 if (edgeFade <= 0.02f) continue
 
                 val ev = events[i]
@@ -249,13 +275,11 @@ class OrbitWheelView(
                     // Glødende aura bag fokus-orb
                     p.style = Paint.Style.FILL
                     p.color = Color.BLACK
-                    p.shader = RadialGradient(
-                        ox, oy, drawR * 1.65f,
-                        intArrayOf(Ui.withAlpha(ev.color, (edgeFade * 115).toInt()), 0),
-                        null, Shader.TileMode.CLAMP,
-                    )
-                    c.drawCircle(ox, oy, drawR * 1.65f, p)
-                    p.shader = null
+                    p.shader = auras[i]; p.alpha = (edgeFade * 255).toInt()
+                    c.save(); c.translate(ox, oy); c.scale(drawR * 1.65f, drawR * 1.65f)
+                    c.drawCircle(0f, 0f, 1f, p)
+                    c.restore()
+                    p.shader = null; p.alpha = 255
 
                     // Fokus-kapsel ved siden af orben
                     drawFocusCapsule(c, ev, i, ox, oy, drawR, edgeFade * fade)
@@ -290,9 +314,9 @@ class OrbitWheelView(
                 // Lille svævende mørk tekst-chip ved nabo-orbs (høj kontrast over lys spilbaggrund)
                 var labelRect: RectF? = null
                 if (!isFocus && abs(deg) <= 56f) {
-                    labelRect = drawNeighborChip(c, ev.name, ox, oy, drawR, edgeFade)
+                    labelRect = drawNeighborChip(c, chipBgs[i], ev.name, ox, oy, drawR, edgeFade)
                 }
-                hitOrbs.add(HitOrb(i, ox, oy, drawR + context.dp(6f), labelRect))
+                hitOrbs.add(HitOrb(slot, ox, oy, drawR + context.dp(6f), labelRect))
             }
         }
     }
@@ -303,11 +327,12 @@ class OrbitWheelView(
         p.color = 0x66000000
         c.drawCircle(cx, cy + context.dp(2f), r, p)
         p.color = Color.BLACK
-        p.shader = LinearGradient(cx - r, cy - r, cx + r, cy + r, Ui.GRAD, null, Shader.TileMode.CLAMP)
-        c.drawCircle(cx, cy, r, p)
-        p.shader = LinearGradient(cx - r, cy - r, cx + r, cy + r, Ui.GRAD, null, Shader.TileMode.CLAMP)
+        p.shader = hubGrad
+        c.save(); c.translate(cx, cy)
+        c.drawCircle(0f, 0f, r, p)
         p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(1.5f); p.alpha = 200
-        c.drawCircle(cx, cy, r - context.dp(0.75f), p)
+        c.drawCircle(0f, 0f, r - context.dp(0.75f), p)
+        c.restore()
         p.shader = null; p.alpha = 255; p.style = Paint.Style.FILL
         val s = (r * 0.4f).toInt()
         icClose.setBounds((cx - s).toInt(), (cy - s).toInt(), (cx + s).toInt(), (cy + s).toInt())
@@ -335,13 +360,17 @@ class OrbitWheelView(
 
     /** Tegner [bg] i [rect] med gennemsigtighed [alpha]; spejlet ved højre kant, så faden peger væk fra orben. */
     private fun drawFaded(c: Canvas, bg: Drawable, rect: RectF, alpha: Float) {
-        val save = c.saveLayerAlpha(rect, (alpha * 255).toInt().coerceIn(0, 255))
+        c.save()
         if (onRight) c.scale(-1f, 1f, rect.centerX(), rect.centerY())
-        rect.roundOut(bounds); bg.bounds = bounds; bg.draw(c)
-        c.restoreToCount(save)
+        // Fast størrelse i hele pixels, så kortets færdige billede kan genbruges, mens det flytter sig.
+        c.translate(rect.left, rect.top)
+        bg.setBounds(0, 0, ceil(rect.width() - 0.01f).toInt(), ceil(rect.height() - 0.01f).toInt())
+        bg.alpha = (alpha * 255).toInt().coerceIn(0, 255)
+        bg.draw(c)
+        c.restore()
     }
 
-    private fun drawNeighborChip(c: Canvas, label: String, ox: Float, oy: Float, orbR: Float, alpha: Float): RectF {
+    private fun drawNeighborChip(c: Canvas, chipBg: Drawable, label: String, ox: Float, oy: Float, orbR: Float, alpha: Float): RectF {
         val padH = context.dp(9f)
         val chipH = context.dp(CHIP_H_DP)
         val tw = chipPaint.measureText(label)
@@ -362,7 +391,9 @@ class OrbitWheelView(
 
     private fun drawFocusCapsule(c: Canvas, ev: Event, idx: Int, ox: Float, oy: Float, orbR: Float, alpha: Float) {
         val gap = context.dp(8f)
-        val maxW = (width - context.dp(24f)).coerceAtMost(pillW)
+        // Bred nok til motiv og titel ved siden af hinanden, men aldrig ind over orben på smalle skærme.
+        val room = (if (onRight) ox - orbR else width - ox - orbR) - gap - context.dp(10f)
+        val maxW = room.coerceIn(context.dp(120f), pillW)
         val x0 = if (onRight) (ox - orbR - gap - maxW).coerceAtLeast(context.dp(10f))
             else (ox + orbR + gap).coerceAtMost(width - context.dp(10f) - maxW)
         val y0 = oy - pillH / 2f
@@ -371,29 +402,13 @@ class OrbitWheelView(
         // Banner + baggrund, der fader ud mod den yderste ende: ingen kant, ingen skygge.
         drawFaded(c, capsuleBgs[idx], capsuleRect, alpha)
 
-        // Handlingsknap (▶ eller guide) i den yderste ende: egen mørk skive, så den kan ses over spillet.
-        val btnR = context.dp(14f)
-        val btnCx = if (onRight) capsuleRect.left + context.dp(12f) + btnR else capsuleRect.right - context.dp(12f) - btnR
-        val btnCy = capsuleRect.centerY()
-        p.style = Paint.Style.FILL; p.shader = null
-        p.color = Ui.withAlpha(CARD_BG, (alpha * 225).toInt())
-        c.drawCircle(btnCx, btnCy, btnR, p)
-        p.color = Ui.withAlpha(ev.color, (alpha * 70).toInt())
-        c.drawCircle(btnCx, btnCy, btnR, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(1.2f)
-        p.color = Ui.withAlpha(ev.color, (alpha * 210).toInt())
-        c.drawCircle(btnCx, btnCy, btnR, p)
-        p.style = Paint.Style.FILL
-        val btnIc = if (ev.tool != null) icPlay else icGuide
-        val bi = (btnR * 0.52f).toInt()
-        btnIc.alpha = (alpha * 255).toInt()
-        btnIc.setBounds((btnCx - bi).toInt(), (btnCy - bi).toInt(), (btnCx + bi).toInt(), (btnCy + bi).toInt())
-        btnIc.draw(c)
-        btnIc.alpha = 255
-
         // Titel + undertekst over banneret (skygge giver kontrast); tæller vises, når der er flere events.
-        val pad = if (bannerW[idx] > 0f) minOf(bannerW[idx] * 0.42f, context.dp(56f)) else context.dp(16f)
-        val textW = (maxW - pad - btnR * 2 - context.dp(20f)).coerceAtLeast(context.dp(40f))
+        val pad = if (bannerW[idx] > 0f) minOf(bannerW[idx] * 0.5f, context.dp(72f)) else context.dp(16f)
+        val textW = (maxW - pad - context.dp(16f)).coerceAtLeast(context.dp(40f))
+        // Et langt navn skrives lidt mindre, før det klippes.
+        textPaint.textSize = context.dp(TITLE_DP)
+        val full = textPaint.measureText(ev.name)
+        if (full > textW) textPaint.textSize = context.dp(TITLE_DP) * (textW / full * 0.98f).coerceAtLeast(0.8f)   // 2 % luft: bredden følger ikke størrelsen helt præcist
         val title = ellipsize(ev.name, textPaint, textW)
         val actionHint = if (ev.tool != null) "Tap to start" else "Open guide"
         val sub = if (events.size > 1) "$actionHint · ${idx + 1}/${events.size}" else actionHint
@@ -407,8 +422,8 @@ class OrbitWheelView(
         subPaint.setShadowLayer(context.dp(3f), 0f, 0f, shadow)
         val tfm = textPaint.fontMetrics
         val sfm = subPaint.fontMetrics
-        c.drawText(title, tx, capsuleRect.centerY() - context.dp(7f) - (tfm.ascent + tfm.descent) / 2f, textPaint)
-        c.drawText(sub, tx, capsuleRect.centerY() + context.dp(9f) - (sfm.ascent + sfm.descent) / 2f, subPaint)
+        c.drawText(title, tx, capsuleRect.centerY() - context.dp(6f) - (tfm.ascent + tfm.descent) / 2f, textPaint)
+        c.drawText(sub, tx, capsuleRect.centerY() + context.dp(8f) - (sfm.ascent + sfm.descent) / 2f, subPaint)
         textPaint.clearShadowLayer(); subPaint.clearShadowLayer()
     }
 
@@ -422,14 +437,8 @@ class OrbitWheelView(
     // ------------------------------------------------------------------ berøring & drejefysik
 
     private fun setScroll(v: Float) {
-        val maxIdx = (events.size - 1).coerceAtLeast(0).toFloat()
-        // Blød elastisk modstand uden for enderne
-        scroll = when {
-            v < 0f -> v * 0.3f
-            v > maxIdx -> maxIdx + (v - maxIdx) * 0.3f
-            else -> v
-        }
-        val nearest = scroll.roundToInt().coerceIn(0, (events.size - 1).coerceAtLeast(0))
+        scroll = v
+        val nearest = scroll.roundToInt()
         if (nearest != lastTickIdx) {
             lastTickIdx = nearest
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -437,21 +446,14 @@ class OrbitWheelView(
         invalidate()
     }
 
-    private fun snapTo(targetIdx: Int) {
-        val target = targetIdx.coerceIn(0, (events.size - 1).coerceAtLeast(0)).toFloat()
+    private fun snapTo(slot: Int) {
         spinAnim?.cancel()
-        spinAnim = ValueAnimator.ofFloat(scroll, target).apply {
-            duration = 240
-            interpolator = OvershootInterpolator(0.85f)
-            addUpdateListener {
-                scroll = it.animatedValue as Float
-                val n = scroll.roundToInt().coerceIn(0, (events.size - 1).coerceAtLeast(0))
-                if (n != lastTickIdx) {
-                    lastTickIdx = n
-                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                }
-                invalidate()
-            }
+        val dist = abs(slot - scroll)
+        spinAnim = ValueAnimator.ofFloat(scroll, slot.toFloat()).apply {
+            // Et langt kast får lidt mere tid og bremser blødt; et enkelt hak fjedrer på plads.
+            duration = (240 + 45 * (dist - 1f).coerceAtLeast(0f)).toLong()
+            interpolator = if (dist > 1.5f) DecelerateInterpolator(1.6f) else OvershootInterpolator(0.85f)
+            addUpdateListener { setScroll(it.animatedValue as Float) }
             start()
         }
     }
@@ -476,7 +478,7 @@ class OrbitWheelView(
                 }
                 if (dragging) {
                     // Træk op = drej hjulet fremad (næste event glider op i fokus)
-                    setScroll(scroll - dy / context.dp(50f))
+                    setScroll(scroll - dy / context.dp(SLOT_DP))
                 }
                 return true
             }
@@ -486,11 +488,12 @@ class OrbitWheelView(
                     val vy = velocity?.yVelocity ?: 0f
                     velocity?.recycle(); velocity = null
                     // Let inerti baseret på fingerens fart, derefter snap til nærmeste event
-                    val projected = scroll - (vy * 0.14f) / context.dp(50f)
+                    val throwBy = (vy * 0.14f / context.dp(SLOT_DP)).coerceIn(-MAX_THROW, MAX_THROW)
+                    val projected = scroll - throwBy
                     snapTo(projected.roundToInt())
-                } else if (e.actionMasked == MotionEvent.ACTION_UP) {
+                } else {
                     velocity?.recycle(); velocity = null
-                    handleTap(e.x, e.y)
+                    if (e.actionMasked == MotionEvent.ACTION_UP) handleTap(e.x, e.y)
                 }
                 return true
             }
@@ -512,9 +515,9 @@ class OrbitWheelView(
             close { onSettings() }; return
         }
         // 3. Fokus-kapslen → start det valgte event med det samme
-        val focusIdx = scroll.roundToInt().coerceIn(0, (events.size - 1).coerceAtLeast(0))
+        val focusSlot = scroll.roundToInt()
         if (events.isNotEmpty() && capsuleRect.contains(x, y)) {
-            val ev = events[focusIdx]
+            val ev = events[eventAt(focusSlot)]
             close { onLaunch(ev) }; return
         }
         // 4. Tryk på en orb (eller dens nabo-chip)
@@ -522,11 +525,11 @@ class OrbitWheelView(
             val onOrb = hypot(x - orb.x, y - orb.y) <= orb.r
             val onChip = orb.labelRect?.contains(x, y) == true
             if (onOrb || onChip) {
-                if (orb.index == focusIdx) {
-                    val ev = events[orb.index]
+                if (orb.slot == focusSlot) {
+                    val ev = events[eventAt(orb.slot)]
                     close { onLaunch(ev) }
                 } else {
-                    snapTo(orb.index)
+                    snapTo(orb.slot)
                 }
                 return
             }
@@ -537,8 +540,12 @@ class OrbitWheelView(
 
     companion object {
         private const val SLOT_DEG = 26f
-        private const val PILL_H_DP = 56f
-        private const val CHIP_H_DP = 24f
+        private const val SLOT_DP = 45f       // fingerens vej pr. event = afstanden mellem to orbs på buen
+        private const val EDGE_SLOTS = 3.35f  // så langt fra midten er et ikon helt væk
+        private const val MAX_THROW = 8f
+        private const val PILL_H_DP = 47f
+        private const val TITLE_DP = 13f
+        private const val CHIP_H_DP = 21f
         private const val CARD_BG = 0xF2181832.toInt()   // samme mørke baggrund som de gamle piller
     }
 }

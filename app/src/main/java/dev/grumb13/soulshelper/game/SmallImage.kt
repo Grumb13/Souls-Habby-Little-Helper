@@ -2,18 +2,22 @@ package dev.grumb13.soulshelper.game
 
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
-/** Skærmbilledet i lille udgave (ca. [target] px bredt) med summer, så et rektangels middelfarve er gratis. */
+/** Skærmbilledet i lille udgave (ca. [target] px effektiv bredde) med summer, så et rektangels middelfarve er gratis. */
 internal class SmallImage(px: Pixels, target: Float = 270f) {
-    val factor = max(1, Math.round(px.width / target))
+    // effW = min(width, height * 9/16): identisk med width på alle portrættelefoner (16:9..23:9),
+    // men bevarer fuld kantopløsning på brede foldables og landscape-tablets.
+    val factor = max(1, Math.round(min(px.width.toFloat(), px.height * 9f / 16f) / target))
     val w = px.width / factor
     val h = px.height / factor
     private val sum = Array(3) { IntArray((w + 1) * (h + 1)) }
 
     init {
         val n = factor * factor
+        val row = IntArray(3)
         for (y in 0 until h) {
-            val row = IntArray(3)
+            row[0] = 0; row[1] = 0; row[2] = 0
             for (x in 0 until w) {
                 var r = 0; var g = 0; var b = 0
                 for (dy in 0 until factor) {
@@ -29,6 +33,7 @@ internal class SmallImage(px: Pixels, target: Float = 270f) {
 
     /** Middelværdi af farvekanal [ch] i rektanglet (mindst én pixel, klippet til billedet). */
     fun mean(ch: Int, l: Float, t: Float, r: Float, b: Float): Int {
+        if (w <= 0 || h <= 0) return 0
         val x0 = Math.round(l).coerceIn(0, w - 1); val x1 = Math.round(r).coerceIn(x0 + 1, w)
         val y0 = Math.round(t).coerceIn(0, h - 1); val y1 = Math.round(b).coerceIn(y0 + 1, h)
         val s = sum[ch]; val k = w + 1

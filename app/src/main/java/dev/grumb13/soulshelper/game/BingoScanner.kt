@@ -74,7 +74,8 @@ object BingoScanner {
     }
 
     private fun locate(s: SmallImage): Pair<BingoGrid, Float> {
-        val base = s.w / 540f
+        val effW = min(s.w.toFloat(), s.h * 9f / 16f)
+        val base = effW / 540f
         var best = BingoGrid(s.w / 2f, s.h / 2f, base); var bestFit = -1f
         fun tryGrid(g: BingoGrid) {
             val r = 2.6f * BingoGrid.PITCH * g.scale
@@ -82,7 +83,7 @@ object BingoScanner {
             val f = fit(s, g)
             if (f > bestFit) { bestFit = f; best = g }
         }
-        var k = 0.86f
+        var k = if (s.h < s.w * 1.85f) 0.78f else 0.86f
         while (k <= 1.121f) {
             var y = s.h * 0.35f
             while (y < s.h * 0.72f) { tryGrid(BingoGrid(s.w / 2f, y, base * k)); y += 2f * base }

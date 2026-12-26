@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     id("com.android.application")
 }
@@ -14,8 +16,8 @@ android {
         applicationId = "dev.grumb13.soulshelper"
         minSdk = 30   // takeScreenshot, WindowMetrics og WindowInsets.Type kræver Android 11
         targetSdk = 37
-        versionCode = 22
-        versionName = "0.5.0"
+        versionCode = 24
+        versionName = "0.7.0"
     }
 
     // Debug: fast lokal nøgle (ikke i git), så debug-builds kan installeres oven på hinanden.
@@ -48,6 +50,14 @@ android {
     // uden for repoet; mangler mappen, springes de test over.
     val testImages = rootProject.file("../test-images")
     if (testImages.isDirectory) sourceSets.getByName("test").resources.srcDir(testImages)
+}
+
+// Til daglig springes de langsomme tests (@Category(Slow)) over. Alle tests: tilføj -Pfull.
+// Tidsgrænsen stopper en kørsel, der løber løbsk.
+val fullTests = providers.gradleProperty("full").isPresent
+tasks.withType<Test>().configureEach {
+    timeout.set(Duration.ofMinutes(if (fullTests) 45 else 4))
+    useJUnit { if (!fullTests) excludeCategories("dev.grumb13.soulshelper.Slow") }
 }
 
 dependencies {

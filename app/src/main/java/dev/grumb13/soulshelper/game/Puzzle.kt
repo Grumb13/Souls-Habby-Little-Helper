@@ -122,14 +122,22 @@ object Solver {
         if (Board.count(mask) >= target && (Board.isPossible(mask) || Board.count(Board.core(mask)) >= target)) return Suggestion.Done
         if (current == null) return Suggestion.NoBlock
         // Ét felt mangler: Flip All (0,8) er altid billigere end den billigste placering (1).
-        val flip = if (target == Board.CELLS && Board.isPossible(mask)) LuckyTable.flipCost(Board.count(mask)) else Float.POSITIVE_INFINITY
+        // Ved ukendt Hold undertrykkes Flip All under 24/25, da den ulæste Hold-blok kan være billigere.
+        val allowFlip = target == Board.CELLS && Board.isPossible(mask) && (!holdUnknown || Board.count(mask) >= Board.CELLS - 1)
+        val flip = if (allowFlip) LuckyTable.flipCost(Board.count(mask)) else Float.POSITIVE_INFINITY
         if (flip < 1f) return flipAll(mask)
+        val t = table?.takeIf { it.target == target }
         if (hold == null && !holdUnknown) {
             // Når den aktuelle blok når målet nu, er et tryk på Hold først bare et ekstra tryk.
             finishNow(mask, current, target)?.let { return it }
+            // Ved 20..23/25 med tom Hold: hvis selv et gratis træk fra Hold i snit ikke slår Flip All, så spring PutInHold over.
+            if (t != null && flip.isFinite()) {
+                t.prepare(Board.core(mask))
+                val holdEv = t.w(Board.core(mask), current)
+                if (holdEv != null && flip < holdEv - TIE) return flipAll(mask)
+            }
             return Suggestion.PutInHold(current)
         }
-        val t = table?.takeIf { it.target == target }
         if (t != null) optimal(mask, current, hold, t)?.let { return if (flip < it.movesLeft!! - TIE) flipAll(mask) else it }
         return greedy(mask, current, hold)
     }

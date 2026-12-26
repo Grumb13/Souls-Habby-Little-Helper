@@ -15,7 +15,6 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
@@ -91,21 +90,25 @@ class MainActivity : Activity() {
 
         // Kant-til-kant: læg statuslinje og navigationslinje som luft.
         root.setOnApplyWindowInsetsListener { _, ins ->
-            val bars = ins.getInsets(android.view.WindowInsets.Type.systemBars())
-            column.setPadding(0, bars.top, 0, 0)
+            val bars = ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            column.setPadding(bars.left, bars.top, bars.right, 0)
             (nav.layoutParams as FrameLayout.LayoutParams).bottomMargin = bars.bottom + dp(14)
             nav.requestLayout()
             ins
         }
         setContentView(root)
-        handleIntent(intent)
-        render()
+        if (savedInstanceState == null) handleIntent(intent)
+        else { tab = savedInstanceState.getInt("tab"); eventTab = savedInstanceState.getInt("eventTab"); openEvent = Content.event(savedInstanceState.getString(EXTRA_EVENT)) }
+    }                                         // onResume tegner
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putInt("tab", tab); out.putInt("eventTab", eventTab); out.putString(EXTRA_EVENT, openEvent?.id)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
-        render()
     }
 
     /** Boblen kan åbne appen direkte på et event. */
@@ -115,7 +118,14 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Behold rulningen, når man kommer tilbage, fx fra testbænken nederst i Settings.
+        val y = scroll.scrollY
         render()
+        scroll.post { scroll.scrollTo(0, y) }
+        // Lige efter appens start er tjenesten slået til, men ikke forbundet endnu.
+        if (serviceEnabled() && !HelperService.connected) body.postDelayed({
+            if (!isFinishing) { val at = scroll.scrollY; render(); scroll.post { scroll.scrollTo(0, at) } }
+        }, 1500)
     }
 
     private fun goBack() {
@@ -158,7 +168,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderChip() {
-        val running = serviceEnabled() && prefs.bubbleOn
+        val running = serviceEnabled() && HelperService.connected && prefs.bubbleOn
         chip.text = if (running) "Bubble on" else "Bubble off"
         val dot = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.OVAL
@@ -198,7 +208,7 @@ class MainActivity : Activity() {
                 minimumHeight = dp(if (ban != null) 76 else 64)
                 setPadding(dp(if (ban != null) 0 else 12), dp(10), dp(10), dp(10))
                 background = when {
-                    ban != null -> Ui.bannerCard(this@MainActivity, ban, 0xFF18182E.toInt(), 18f, 0x553FE0C5)
+                    ban != null -> Ui.bannerCard(this@MainActivity, ban, 0xFF18182E.toInt(), 18f, Ui.withAlpha(ev.color, 0x55), fadeStart = 0.25f, fadeEnd = 0.70f)
                     else -> Ui.rounded(this@MainActivity, Ui.CARD, 18f, 0x0AFFFFFF)
                 }
                 setOnClickListener { openEvent = ev; eventTab = 0; render() }
@@ -224,7 +234,7 @@ class MainActivity : Activity() {
             if (ban != null) {
                 minimumHeight = dp(84)
                 setPadding(0, dp(12), dp(14), dp(12))
-                background = Ui.bannerCard(this@MainActivity, ban, 0xFF141428.toInt(), 20f, 0x453FE0C5)
+                background = Ui.bannerCard(this@MainActivity, ban, 0xFF141428.toInt(), 20f, Ui.withAlpha(ev.color, 0x45))
             } else {
                 setPadding(0, dp(2), 0, dp(12))
             }
@@ -295,7 +305,7 @@ class MainActivity : Activity() {
         val th = Ui.horizontal(this).apply {
             minimumHeight = dp(if (ban != null) 66 else 56)
             setPadding(0, dp(6), dp(8), dp(6))
-            if (ban != null) background = Ui.bannerCard(this@MainActivity, ban, 0xFF1A1838.toInt(), 12f, 0x403FE0C5)
+            if (ban != null) background = Ui.bannerCard(this@MainActivity, ban, 0xFF1A1838.toInt(), 12f, Ui.withAlpha(ev.color, 0x40))
         }
         if (ban == null) th.addView(Ui.iconTile(this, ev.icon, ev.color, 32, 10f))
         val col = Ui.vertical(this)
@@ -312,17 +322,22 @@ class MainActivity : Activity() {
         val settings = Ui.vertical(this)
         settings.addView(Ui.row(this, "Goal per round", "80 % opens the round chest", Ui.segmented(this, listOf("80 %", "Full"), if (prefs.luckyFull) 1 else 0) { prefs.luckyFull = it == 1; summarize() }))
         settings.addView(Ui.row(this, "Show in bubble", null, Ui.Switch(this, prefs.inBubble(ev.id)) { prefs.setInBubble(ev.id, it); summarize() }))
-        settings.addView(Ui.row(this, "Calibration", "Finds the board on every start, nothing to set up"))
+        settings.addView(Ui.calibrationRow(this, prefs, ToolId.LUCKY))
         card.addView(settings, Ui.lp())
         Ui.collapsible(this, th, settings, prefs.toolOpen(ev.id), { prefs.setToolOpen(ev.id, it) }) { scroll.post { reveal(card) } }
         card.addView(Ui.button(this, "Start in bubble") { startTool(ToolId.LUCKY) }, Ui.lp().apply { topMargin = dp(8) })
         body.addView(card)
 
-        fun simpleTool(e: Event, sub: String, id: ToolId) = body.addView(Ui.group(this,
+        fun simpleTool(e: Event, sub: String, id: ToolId, vararg extra: View) = body.addView(Ui.group(this,
             Ui.row(this, e.name, sub, Ui.button(this, "Start", small = true) { startTool(id) }),
-            Ui.row(this, "Show in bubble", null, Ui.Switch(this, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) })), Ui.lp().apply { topMargin = dp(8) })
+            *extra,
+            Ui.row(this, "Show in bubble", null, Ui.Switch(this, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) }),
+            Ui.calibrationRow(this, prefs, id)), Ui.lp().apply { topMargin = dp(8) })
         simpleTool(Content.petMemory, "Remembers the cards. Start it before the round", ToolId.PETS)
         simpleTool(Content.magicBingo, "Marks the best slot to open each turn", ToolId.BINGO)
+        simpleTool(Content.mimicCapture, "Marks the best tile to bomb next", ToolId.MIMIC)
+        simpleTool(Content.sweetGift, "Marks which rewards to swap before you draw", ToolId.SWEET, Ui.sweetGoalRow(this, prefs))
+        simpleTool(Content.findAHero, "Follows the hero card. Needs screen recording while it runs", ToolId.HERO)
 
         // Værktøjerne har deres egen kontakt ovenfor.
         body.addView(Ui.caption(this, "Show in the bubble"))
@@ -347,7 +362,8 @@ class MainActivity : Activity() {
     private fun settingsScreen() {
         h2("Settings", "Bubble, setup and behaviour.")
         val enabled = serviceEnabled()
-        val on = enabled && prefs.bubbleOn
+        val dead = enabled && !HelperService.connected   // slået til, men Android kører den ikke
+        val on = enabled && !dead && prefs.bubbleOn
         val card = Ui.horizontal(this).apply {
             setPadding(dp(14), dp(14), dp(14), dp(14))
             background = Ui.rounded(this@MainActivity, Ui.CARD, 22f, if (on) 0x8033D3EE.toInt() else 0x0DFFFFFF)
@@ -360,21 +376,22 @@ class MainActivity : Activity() {
         col.addView(Ui.text(this, if (on) "Bubble is on" else "Bubble is off", 15f, Ui.ON, Ui.BOLD))
         col.addView(Ui.text(this, when {
             !enabled -> "Turn on the accessibility service first"
+            dead -> "The service has stopped. Turn it off and on again"
             on && prefs.onlySouls -> "Shows over Souls"
             on -> "Shows over all apps"
             else -> "Start it to get hints in the game"
         }, 12f, Ui.MUTED).apply { setPadding(0, dp(3), 0, 0) })
         card.addView(col, Ui.lp(0, -2, 1f).apply { marginStart = dp(12) })
         card.addView(Ui.button(this, if (on) "Stop" else "Start", if (on) "danger" else "pri", small = true) {
-            if (!enabled) openAccessibility() else { prefs.bubbleOn = !on; render() }
+            if (!enabled || dead) openAccessibility() else { prefs.bubbleOn = !on; render() }
         })
         body.addView(card)
 
         // Setup-tjekliste
         body.addView(Ui.caption(this, "Setup"))
-        val checks = listOf(
-            Check("Accessibility service", if (enabled) "On. Reads the screen and draws hints" else "Off. Needed for the bubble", enabled, "Turn on") { openAccessibility() },
-            Check("Restricted settings", if (enabled) "Allowed (the service could be turned on)" else "Android 13+: if the switch is grey, App info → ⋮ → Allow restricted settings", enabled, "App info") { openAppInfo() },
+        val checks = listOfNotNull(
+            Check("Accessibility service", when { dead -> "Stopped by Android. Turn it off and on again"; enabled -> "On. Reads the screen and draws hints"; else -> "Off. Needed for the bubble" }, enabled && !dead, if (dead) "Open" else "Turn on") { openAccessibility() },
+            if (Build.VERSION.SDK_INT < 33) null else Check("Restricted settings", if (enabled) "Allowed (the service could be turned on)" else "If the switch is grey, App info → ⋮ → Allow restricted settings", enabled, "App info") { openAppInfo() },
             Check("Souls installed", if (soulsInstalled()) "${Prefs.SOULS_PACKAGE} found" else "Not found. Install Souls to use the tools", soulsInstalled(), null, null),
             Check("Battery: unrestricted", if (batteryOk()) "Android won't stop the bubble" else "App info → Battery → Unrestricted", batteryOk(), "App info") { openAppInfo() },
         )
@@ -397,23 +414,28 @@ class MainActivity : Activity() {
 
         // Boblens indstillinger
         body.addView(Ui.caption(this, "Bubble"))
-        val seek = SeekBar(this).apply {
-            max = 70; progress = prefs.idleAlpha - 30
-            progressTintList = android.content.res.ColorStateList.valueOf(Ui.VIOLET)
-            thumbTintList = android.content.res.ColorStateList.valueOf(Ui.ON)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, v: Int, user: Boolean) { if (user) prefs.idleAlpha = v + 30 }
-                override fun onStartTrackingTouch(s: SeekBar?) = Unit
-                override fun onStopTrackingTouch(s: SeekBar?) = Unit
-            })
-            layoutParams = LinearLayout.LayoutParams(dp(130), -2)
-        }
         body.addView(Ui.group(this,
             Ui.row(this, "Size", null, Ui.segmented(this, listOf("S", "M", "L"), prefs.bubbleSize) { prefs.bubbleSize = it }),
-            Ui.row(this, "Idle opacity", null, seek),
+            Ui.opacityRow(this, prefs),
             Ui.row(this, "Only over Souls", "Hidden in other apps", Ui.Switch(this, prefs.onlySouls) { prefs.onlySouls = it }),
             Ui.row(this, "Hint card", null, Ui.segmented(this, listOf("Top", "Bottom"), if (prefs.hintBottom) 1 else 0) { prefs.hintBottom = it == 1 }),
         ))
+
+        // Indbygget testbænk: én Test-knap for hvert værktøj i appens eget kort- og ikondesign.
+        body.addView(Ui.caption(this, "Test tools"))
+        val testRows = Content.events.filter { it.tool != null }.map { ev ->
+            Ui.horizontal(this).apply {
+                minimumHeight = dp(56); setPadding(0, dp(8), 0, dp(8))
+                addView(Ui.iconTile(this@MainActivity, ev.icon, ev.color, 32, 10f))
+                val col = Ui.vertical(this@MainActivity).apply {
+                    addView(Ui.text(this@MainActivity, ev.name, 13f, Ui.ON, Ui.BOLD))
+                    addView(Ui.text(this@MainActivity, ev.subtitle, 11f, Ui.MUTED).apply { setPadding(0, dp(2), 0, 0) })
+                }
+                addView(col, Ui.lp(0, -2, 1f).apply { marginStart = dp(12); marginEnd = dp(8) })
+                addView(Ui.button(this@MainActivity, "Test", "sec", small = true) { openTest(ev.tool!!) })
+            }
+        }
+        body.addView(Ui.group(this, *testRows.toTypedArray()))
 
         body.addView(Ui.caption(this, "About"))
         val version = packageManager.getPackageInfo(packageName, 0).versionName
@@ -444,21 +466,37 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ handlinger
 
     private fun startTool(tool: ToolId) {
-        if (!serviceEnabled()) {
-            Toast.makeText(this, "Turn on the Souls Helper accessibility service first", Toast.LENGTH_LONG).show()
+        if (!serviceEnabled() || !HelperService.connected) {
+            Toast.makeText(this, if (serviceEnabled()) "The Souls Helper service has stopped. Turn it off and on again" else "Turn on the Souls Helper accessibility service first", Toast.LENGTH_LONG).show()
             openAccessibility(); return
+        }
+        val launch = packageManager.getLaunchIntentForPackage(Prefs.SOULS_PACKAGE)
+        if (launch == null) {
+            Toast.makeText(this, "Souls not found. Install the game first", Toast.LENGTH_LONG).show()
+            return
         }
         prefs.bubbleOn = true
         HelperService.requestStart(tool)
         // Åbn spillet; boblen starter værktøjet, når spillet er fremme.
-        val launch = packageManager.getLaunchIntentForPackage(Prefs.SOULS_PACKAGE)
-        if (launch != null) startActivity(launch)
-        else Toast.makeText(this, "Souls not found. Install the game first", Toast.LENGTH_LONG).show()
+        startActivity(launch)
     }
 
-    private fun openAccessibility() = startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    private fun openTest(tool: ToolId) {
+        if (!serviceEnabled() || !HelperService.connected) {
+            Toast.makeText(this, if (serviceEnabled()) "The Souls Helper service has stopped. Turn it off and on again" else "Turn on the Souls Helper accessibility service first", Toast.LENGTH_LONG).show()
+            openAccessibility(); return
+        }
+        prefs.bubbleOn = true
+        HelperService.requestStart(tool)
+        startActivity(Intent(this, TestBenchActivity::class.java).putExtra(TestBenchActivity.EXTRA_TOOL, tool.name))
+    }
 
-    private fun openAppInfo() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    private fun openAccessibility() = open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+
+    private fun openAppInfo() = open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+
+    /** Nogle telefoner mangler siden; det må ikke vælte appen. */
+    private fun open(i: Intent) { runCatching { startActivity(i) }.onFailure { Toast.makeText(this, "Couldn't open this page. Find it in Android Settings", Toast.LENGTH_LONG).show() } }
 
     private fun serviceEnabled(): Boolean {
         val me = ComponentName(this, HelperService::class.java)

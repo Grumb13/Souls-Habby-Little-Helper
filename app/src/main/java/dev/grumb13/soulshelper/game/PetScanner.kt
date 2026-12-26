@@ -102,7 +102,7 @@ object PetScanner {
     }
 
     private fun locate(s: SmallImage): Pair<PetGrid, Float> {
-        val base = s.w / 540f
+        val base = min(s.w.toFloat(), s.h * 9f / 16f) / 540f
         var best = PetGrid(s.w / 2f, s.h / 2f, base); var bestFit = -1f
         fun tryGrid(g: PetGrid) {
             val halfH = (PetGrid.PITCH_Y + PetGrid.CARD_H / 2) * g.scale
@@ -110,7 +110,7 @@ object PetScanner {
             val f = fit(s, g)
             if (f > bestFit) { bestFit = f; best = g }
         }
-        var k = 0.80f
+        var k = if (s.h < s.w * 1.85f) 0.72f else 0.80f
         while (k <= 1.121f) {
             var y = s.h * 0.25f
             while (y < s.h * 0.80f) { tryGrid(PetGrid(s.w / 2f, y, base * k)); y += 1f }
@@ -143,12 +143,30 @@ object PetScanner {
     }
 
     /** Et fundet kortfelt, og hvordan det så ud, da det var frit. */
-    class Found(val grid: PetGrid, val fit: Float, internal val panel: IntArray, internal val factor: Int)
+    class Found(val grid: PetGrid, val fit: Float, internal val panel: IntArray, internal val factor: Int) {
+        /** Alle kort lå der med skarpe kanter: målingen er god nok til at gemme. */
+        val clear get() = fit >= CLEAR
+    }
 
     /** Leder efter kortene i hele billedet. Null, hvis der ikke er 12 kort med pæne kanter og et kendt mønster. */
     fun find(px: Pixels): Pair<Found, Reading>? {
         val s = SmallImage(px)
         val (g, f) = locate(s)
+        return accept(s, g, f)
+    }
+
+    /**
+     * Ligger kortene på en gemt plads? Uden at lede, så det er meget hurtigere end [find]. Kravet er [CLEAR], for et
+     * gitter, der ligger 20-30 px forkert, kan stadig nå op over [MIN_FIT].
+     */
+    fun findAt(px: Pixels, at: PetGrid): Pair<Found, Reading>? {
+        val s = SmallImage(px)
+        val g = PetGrid(at.cx / s.factor, at.cy / s.factor, at.scale / s.factor)
+        val f = fit(s, g)
+        return if (f < CLEAR) null else accept(s, g, f)
+    }
+
+    private fun accept(s: SmallImage, g: PetGrid, f: Float): Pair<Found, Reading>? {
         val cards = List(PetGrid.CARDS) { look(s, g, it) }
         if (f < MIN_FIT && !partlyCleared(s, g, cards)) return null
         // Kanterne alene kunne være en anden menu med felter: kortene skal også være par eller bagsider.
@@ -185,5 +203,7 @@ object PetScanner {
     private const val EDGE_CAP = 40
     /** Det rigtige kortfelt giver 39,5; spillets øvrige skærme højst 24. */
     private const val MIN_FIT = 30f
+    /** Så godt skal et gemt sted passe. Det rigtige giver 39,5; samme kort 6 px forskudt 36,7 og 20-30 px højst 34. */
+    private const val CLEAR = 36f
     private const val PANEL_TOLERANCE = 22
 }

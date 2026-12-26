@@ -1,5 +1,6 @@
 package dev.grumb13.soulshelper.game
 
+import dev.grumb13.soulshelper.Slow
 import dev.grumb13.soulshelper.game.BingoTracker.Phase
 import java.awt.Color
 import java.awt.RenderingHints
@@ -13,6 +14,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.junit.experimental.categories.Category
 
 /** Magic Bingo: beregningen, aflæsningen og det, der sker mellem to billeder. */
 class BingoTest {
@@ -55,7 +57,7 @@ class BingoTest {
         assertNull(Bingo.advise(0xFFFF))
     }
 
-    @Test fun firstValueMatchesPlay() {
+    @Category(Slow::class) @Test fun firstValueMatchesPlay() {
         // Snittet over spillets første felt er værdien af at åbne midten.
         var sum = 0.0; var slowest = 0L
         for (c in 0 until 25) if (c != 12) {
@@ -107,7 +109,7 @@ class BingoTest {
         assertNull(BingoScanner.read(pixels(image("bingo_autumn_reset.jpg")), at))
     }
 
-    @Test fun otherScreensAreRejected() {
+    @Category(Slow::class) @Test fun otherScreensAreRejected() {
         val files = listOf("../../database/sources", "../../test-images").flatMap { File(it).listFiles()?.toList().orEmpty() }
             .filter { it.extension in setOf("png", "jpg") && !it.name.startsWith("bingo_") }
         assumeTrue("skærmbilleder mangler", files.isNotEmpty())

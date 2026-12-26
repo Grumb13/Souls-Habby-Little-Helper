@@ -28,6 +28,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import dev.grumb13.soulshelper.game.Shape
 
@@ -41,7 +42,7 @@ object Ui {
     const val LINE = 0x24A096FF
     const val ON = 0xFFECEAF8.toInt()
     const val MUTED = 0xFF9895B5.toInt()
-    const val DIM = 0xFF6B6890.toInt()
+    const val DIM = 0xFF8784AB.toInt()
     const val VIOLET = 0xFF8B5CFF.toInt()
     const val BLUE = 0xFF5B7CFF.toInt()
     const val CYAN = 0xFF33D3EE.toInt()
@@ -92,9 +93,22 @@ object Ui {
             private val rect = RectF()
             private val dst = RectF()
 
+            private var ready: Bitmap? = null     // det udtonede kort, tegnet én gang pr. størrelse
+            private val out = Paint(Paint.FILTER_BITMAP_FLAG)
+
             override fun draw(c: Canvas) {
                 val b = bounds
                 if (b.isEmpty) return
+                if (bgFadeFrom < 0f) { paint(c); return }
+                val bm = ready?.takeIf { it.width == b.width() && it.height == b.height() }
+                    ?: Bitmap.createBitmap(b.width(), b.height(), Bitmap.Config.ARGB_8888).also {
+                        val cc = Canvas(it); cc.translate(-b.left.toFloat(), -b.top.toFloat()); paint(cc); ready = it
+                    }
+                c.drawBitmap(bm, b.left.toFloat(), b.top.toFloat(), out)
+            }
+
+            private fun paint(c: Canvas) {
+                val b = bounds
                 rect.set(b)
                 path.reset()
                 path.addRoundRect(rect, r, r, Path.Direction.CW)
@@ -145,8 +159,8 @@ object Ui {
                 }
             }
 
-            override fun setAlpha(alpha: Int) { p.alpha = alpha }
-            override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }
+            override fun setAlpha(alpha: Int) { out.alpha = alpha }   // kun de udtonede kort bruger den
+            override fun setColorFilter(cf: ColorFilter?) { out.colorFilter = cf }
             @Deprecated("Deprecated in Java")
             override fun getOpacity() = PixelFormat.TRANSLUCENT
         }
@@ -189,6 +203,7 @@ object Ui {
                 else -> rounded(ctx, 0x12FFFFFF, if (small) 11f else 14f)
             }
             isClickable = true
+            foreground = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, rounded(ctx, 0xFFFFFFFF.toInt(), if (small) 11f else 14f))
             setOnClickListener { onClick() }
         }
 
@@ -250,6 +265,41 @@ object Ui {
         control?.let { addView(it) }
     }
 
+    /** Værktøjets gemte kalibrering, med en knap der sletter den, så der måles forfra ved næste start. */
+    fun calibrationRow(ctx: Context, prefs: Prefs, id: ToolId): View {
+        // Find a Hero måler bordet i hver runde under optagelsen, så der er intet at gemme.
+        if (id == ToolId.HERO) return row(ctx, "Calibration", "Measured live in every round, nothing is saved")
+        val sub = text(ctx, "", 11f, MUTED).apply { setPadding(0, ctx.dp(2), 0, 0) }
+        lateinit var delete: View
+        fun paint() {
+            val has = prefs.savedGrid(id) != null
+            sub.text = if (has) "Saved, and used on every start" else "Not saved yet. Made on the next start"
+            delete.visibility = if (has) View.VISIBLE else View.GONE
+        }
+        delete = button(ctx, "Delete", "danger", small = true) { prefs.setSavedGrid(id, null); paint() }
+        delete.contentDescription = "Delete saved calibration"
+        paint()
+        return row(ctx, "Calibration", null, delete).apply { (getChildAt(0) as LinearLayout).addView(sub) }
+    }
+
+    /** Målet i Sweet Gift, ens i appen og boblen. */
+    fun sweetGoalRow(ctx: Context, prefs: Prefs): View =
+        row(ctx, "Goal", "The Golden Board always goes for gold tiles",
+            segmented(ctx, listOf("Gate", "Gold"), if (prefs.sweetGold) 1 else 0) { prefs.sweetGold = it == 1 })
+
+    /** Boblens synlighed i hvile, ens i appen og boblen. */
+    fun opacityRow(ctx: Context, prefs: Prefs): View = row(ctx, "Idle opacity", null, SeekBar(ctx).apply {
+        max = 70; progress = prefs.idleAlpha - 30
+        progressTintList = ColorStateList.valueOf(VIOLET); thumbTintList = ColorStateList.valueOf(ON)
+        contentDescription = "Idle opacity"
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, v: Int, user: Boolean) { if (user) prefs.idleAlpha = v + 30 }
+            override fun onStartTrackingTouch(s: SeekBar?) = Unit
+            override fun onStopTrackingTouch(s: SeekBar?) = Unit
+        })
+        layoutParams = LinearLayout.LayoutParams(ctx.dp(130), -2)
+    })
+
     /** Kort-gruppe med tynde skillelinjer mellem rækkerne. */
     fun group(ctx: Context, vararg rows: View): LinearLayout = vertical(ctx).apply {
         background = rounded(ctx, CARD, 16f, 0x0AFFFFFF)
@@ -272,6 +322,10 @@ object Ui {
         val chev = icon(ctx, R.drawable.ic_chev, MUTED, 20).apply { rotation = if (open) 180f else 0f }
         head.addView(chev, (chev.layoutParams as LinearLayout.LayoutParams).apply { marginStart = ctx.dp(8) })
         content.visibility = if (open) View.VISIBLE else View.GONE
+        content.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) { anim?.cancel() }
+        })
         head.isClickable = true
         head.foreground = RippleDrawable(ColorStateList.valueOf(0x1FFFFFFF), null, rounded(ctx, 0xFFFFFFFF.toInt(), 12f))
         fun describe() { if (Build.VERSION.SDK_INT >= 30) head.stateDescription = if (isOpen) "Expanded" else "Collapsed" }

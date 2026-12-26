@@ -6,7 +6,7 @@ class Section(val title: String, val body: String)
 class GuideTab(val name: String, val sections: List<Section>, val showShapes: Boolean = false)
 
 /** Værktøjer, der kan køre i boblen. Et event uden værktøj har kun en guide. */
-enum class ToolId { LUCKY, PETS, BINGO }
+enum class ToolId { LUCKY, PETS, BINGO, MIMIC, SWEET, HERO }
 
 class Event(
     val id: String,
@@ -16,8 +16,10 @@ class Event(
     val icon: Int,
     val tool: ToolId?,
     val tabs: List<GuideTab>,
-    val banner: Int? = null,
-)
+) {
+    /** Banneret (drawable banner_<id>), eller null når appen er bygget uden bannere. */
+    val banner: Int? = runCatching { R.drawable::class.java.getField("banner_" + id.replace('-', '_')).getInt(null) }.getOrNull()
+}
 
 object Content {
     val luckyPuzzle = Event(
@@ -25,10 +27,10 @@ object Content {
         icon = R.drawable.ic_lucky, tool = ToolId.LUCKY,
         tabs = listOf(
             GuideTab("Guide", listOf(
-                Section("How it works", "Place blocks on the 5×5 board to flip tiles and reveal hidden rewards. Every placement costs the same number of tickets, whatever the shape."),
+                Section("How it works", "Place blocks on the 5×5 board to flip tiles and reveal hidden rewards. Every placement costs the same, whatever the shape: 200 tickets where we have checked."),
                 Section("Placing a block", "Tap a tile to see a see-through preview. No tickets are spent yet, and you can tap another tile to move it. Choose places the block and spends the tickets."),
                 Section("Off the board", "Parts of a block outside the board flip nothing. A block can't be placed where only flipped tiles remain."),
-                Section("Lines", "Completing a row or column flips the whole line and gives a Line Reward."),
+                Section("Lines", "When every tile in a row or column is flipped, you get the Line Reward for it."),
                 Section("Hold", "Hold stores the current block. If Hold was empty, a new block appears. Tap Hold again to swap."),
                 Section("Round chest and Next", "Flip enough tiles to earn the Round Reward, then Next Round starts a new one. Unopened tile rewards and the held block are lost, and you can't go back. No Next Round in the final round."),
                 Section("Flip All", "Flips every remaining tile at once for 160 tickets per unflipped tile, 2400 at most. Board and line rewards count, the Round Reward doesn't."),
@@ -83,24 +85,47 @@ object Content {
     )
 
     val mimicCapture = Event(
-        id = "mimic-capture", name = "Mimic Capture", subtitle = "Block the way out, then blow it up", color = 0xFFFF7A6B.toInt(),
-        icon = R.drawable.ic_bomb, tool = null,
+        id = "mimic-capture", name = "Mimic Capture", subtitle = "Fence it in with ten bombs", color = 0xFFFF7A6B.toInt(),
+        icon = R.drawable.ic_cage, tool = ToolId.MIMIC,
         tabs = listOf(
             GuideTab("Guide", listOf(
-                Section("How it works", "Block the Mimic's escape route and blow up the board to capture it."),
-                Section("Bombs", "The number of bombs is limited. If you run out before the Mimic is captured, it gets away."),
-                Section("Capture Coins", "A captured Mimic gives Capture Coins. The amount depends on how many boards you used."),
+                Section("How it works", "Each bomb removes one tile, and the Mimic can't stand on a gap. Cut off every way to the edge and it is captured."),
+                Section("The Mimic jumps", "After each bomb it jumps one tile along a shortest way to the edge."),
+                Section("Ten bombs", "You have ten for each board. If the Mimic gets out first, it is gone."),
+                Section("Items on the way", "The Mimic can drop items on the tiles. You get them when you win, but not from tiles you have bombed."),
+                Section("Let the helper choose", "Press Capture Start, then start Mimic Capture from the bubble. Bomb the marked tile and wait for the next mark. You always place the bombs yourself."),
             )),
             GuideTab("Tips", listOf(
-                Section("Block before you bomb", "Close the escape route first. A bomb is only well spent when the Mimic has nowhere to go."),
-                Section("Count your bombs", "Check how many are left before each one, and keep one for the capture itself."),
+                Section("Fence wide", "Tiles inside the fence light up when you win. Players report more coins for more tiles, so the helper looks for the largest fence it can close."),
+                Section("Start far away", "Close the far gaps first. If you bomb right next to the Mimic, the fence gets small."),
+                Section("Safe plan", "When the helper says safe plan, the fence holds whichever shortest way the Mimic picks. Otherwise it shows the chance."),
+            )),
+        ),
+    )
+
+    val sweetGift = Event(
+        id = "sweet-gift", name = "Sweet Gift", subtitle = "Swap rewards before you draw", color = 0xFFFF8FB8.toInt(),
+        icon = R.drawable.ic_sweet, tool = ToolId.SWEET,
+        tabs = listOf(
+            GuideTab("Guide", listOf(
+                Section("How it works", "One Heart Coin gives two draws: a candy from the top and a cookie from the left. You get the reward where they cross."),
+                Section("More of a kind", "When the same candy or cookie is there several times, all its columns or rows count, so you can win several rewards at once."),
+                Section("Move rewards", "Before the first draw you can swap two rewards, twice per round. Tap the change limit bar, pick two tiles and tap Complete."),
+                Section("Golden Gate", "Win a Golden Gate and the next board is a Golden Board with better rewards. After that board you are back on a normal one."),
+                Section("Let the helper choose", "Start it on the open board before you draw. It marks the two tiles to swap. You always make the swap yourself."),
+            )),
+            GuideTab("Tips", listOf(
+                Section("Look for the most common", "Three of the same candy and three of the same cookie cross in nine tiles. That is where the best rewards belong."),
+                Section("Spread the two gates", "One gate is enough to open the Golden Board. Put them on different candies or cookies, so more draws hit one of them."),
+                Section("Use both swaps", "They are there on every round, on the Golden Board too, and cost nothing."),
+                Section("Golden Board", "Here the helper goes for the four gold tiles instead, because there are no gates."),
             )),
         ),
     )
 
     val findAHero = Event(
         id = "find-a-hero", name = "Find a Hero", subtitle = "Follow the hero card", color = 0xFF6FB4FF.toInt(),
-        icon = R.drawable.ic_hero, tool = null,
+        icon = R.drawable.ic_hero, tool = ToolId.HERO,
         tabs = listOf(
             GuideTab("Guide", listOf(
                 Section("How it works", "The cards are shuffled. Follow the hero card and pick it out again."),
@@ -108,8 +133,9 @@ object Content {
                 Section("If you miss", "You also get rewards when you fail."),
             )),
             GuideTab("Tips", listOf(
+                Section("Let the helper follow it", "Start it in the bubble before the round and allow screen recording for the entire screen. The pictures stay on your phone and are never saved. Recording stops with the helper."),
                 Section("Watch one card only", "Keep your eyes on the hero card and ignore the others."),
-                Section("Slow it down", "The event has a speed control. Use the slowest speed."),
+                Section("Slow it down", "The event has a speed control. Keep it at the slowest speed, also for the helper: faster swaps can be too quick for it to see."),
                 Section("Save up before it starts", "Pet summons and Torches are used for the event missions, so keep them until it begins."),
             )),
         ),
@@ -120,7 +146,10 @@ object Content {
         icon = R.drawable.ic_key, tool = null,
         tabs = listOf(
             GuideTab("Guide", listOf(
-                Section("How it works", "Collect keys, upgrade the vault and unlock its rewards."),
+                Section("How it works", "Tap a slot to reveal a key, a Vault Upgrade or a Double Reward. Two of a kind take effect."),
+                Section("Two keys", "The vault opens right away at its current grade."),
+                Section("Two Vault Upgrades", "The vault goes up one grade. This can happen twice at most."),
+                Section("Two Double Rewards", "The vault gives double rewards."),
             )),
             GuideTab("Tips", listOf(
                 Section("Nothing to save up", "You don't need to save resources before this event."),
@@ -128,7 +157,7 @@ object Content {
         ),
     )
 
-    val events = listOf(luckyPuzzle, petMemory, magicBingo, mimicCapture, findAHero, treasureExcavation)
+    val events = listOf(luckyPuzzle, petMemory, magicBingo, mimicCapture, sweetGift, findAHero, treasureExcavation)
 
     fun event(id: String?) = events.firstOrNull { it.id == id }
 }

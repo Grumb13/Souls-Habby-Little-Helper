@@ -1,5 +1,6 @@
 package dev.grumb13.soulshelper.game
 
+import dev.grumb13.soulshelper.Slow
 import dev.grumb13.soulshelper.game.PetMemory.Phase
 import java.awt.Color
 import java.awt.RenderingHints
@@ -13,6 +14,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.junit.experimental.categories.Category
 
 /** Pet Memory: find kortene, par dem, og husk dem gennem en runde. */
 class PetMemoryTest {
@@ -114,7 +116,7 @@ class PetMemoryTest {
     }
 
     /** Ingen andre skærme i spillet må ligne kortene. */
-    @Test fun otherScreensAreRejected() {
+    @Category(Slow::class) @Test fun otherScreensAreRejected() {
         val files = listOf("../../database/sources", "../../test-images").flatMap { File(it).listFiles()?.toList().orEmpty() }
             .filter { it.extension == "png" && "pet-memory" !in it.name }
         assumeTrue("skærmbilleder mangler", files.isNotEmpty())
@@ -355,7 +357,7 @@ class PetMemoryTest {
     }
 
     /** Andre skærme under en runde på det rigtige billede: hjælpen skal væk. */
-    @Test fun otherScreensHideTheMarks() {
+    @Category(Slow::class) @Test fun otherScreensHideTheMarks() {
         val img = real()
         val files = listOf("../../database/sources", "../../test-images").flatMap { File(it).listFiles()?.toList().orEmpty() }
             .filter { it.extension == "png" && "pet-memory" !in it.name }

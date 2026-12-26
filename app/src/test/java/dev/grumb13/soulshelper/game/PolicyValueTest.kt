@@ -1,8 +1,10 @@
 package dev.grumb13.soulshelper.game
 
+import dev.grumb13.soulshelper.Slow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.experimental.categories.Category
 
 /**
  * Præcis værdi (ingen simulering) af at følge [Solver.suggest] fra et tomt bræt: alle stillinger,
@@ -39,7 +41,7 @@ class PolicyValueTest {
      * 5,506348 er det mindst mulige (spikes/solver/gen2, LINE = TILE = DOT = 0). Før: 4,16 linjer.
      * Tabellen lover 4,405 linjer og 0,020 vendte prikker; afrundingen bytter lidt af det ene for det andet.
      */
-    @Test fun value20() {
+    @Category(Slow::class) @Test fun value20() {
         val v = follow(20)
         assertEquals(5.506348, v.moves, 2e-5)
         assertTrue("lines ${v.lines}", v.lines > 4.39)
@@ -47,7 +49,7 @@ class PolicyValueTest {
     }
 
     /** 7,558287 er det mindst mulige med Flip All; uden er det 7,641722. */
-    @Test fun value25() {
+    @Category(Slow::class) @Test fun value25() {
         val v = follow(25)
         assertEquals(7.55829, v.moves, 5e-5)
         assertTrue("dots ${v.dots}", v.dots < 0.18)

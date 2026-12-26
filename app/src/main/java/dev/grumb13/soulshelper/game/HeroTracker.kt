@@ -1,0 +1,204 @@
+package dev.grumb13.soulshelper.game
+
+import kotlin.math.abs
+
+/**
+ * Følger heltekortet i Find a Hero. Bagsiderne er ens, men to kort bytter altid plads, og imens
+ * er begge pladser tomme. Derfor er det nok at se, hvilke to pladser der blev tomme. Ren Kotlin.
+ *
+ * Et bytte varer kun 0,2-0,3 s, så der skal mange billeder i sekundet til (målt: 30 er nok, 15 ikke).
+ */
+class HeroTracker {
+    enum class Phase { SEEK, LOOK, FLIP, SHUFFLE, PICK }
+
+    /** [slot]: heltens plads nu. [sure]: falsk, hvis et bytte kan være overset. */
+    data class State(val phase: Phase, val slot: Int = -1, val swaps: Int = 0, val sure: Boolean = true)
+
+    var state = State(Phase.SEEK); private set
+    var table: HeroTable? = null; private set
+    /** Længste pause mellem to billeder under blandingen (ms) og antal billeder. Til fejlsøgning. */
+    var maxGap = 0L; private set
+    var frames = 0; private set
+
+    private var beginAt = 0L
+    /** Billeder i sekundet under den seneste blanding. */
+    val rate get() = if (lastAt > beginAt) (frames * 1000L / (lastAt - beginAt)).toInt() else 0
+
+    private var light = 1f
+    private var peak = FloatArray(0)
+    private var prevE = FloatArray(0)
+    private var dipped = BooleanArray(0)
+    private var back = FloatArray(0)
+    private var backAt = 0L
+    private var moving = false
+    private var movedAt = 0L
+    private var lastAt = 0L
+    private var stillAt = 0L
+    private var phaseAt = 0L
+    private var findAt = -FIND_MS
+    private var pickAt = 0L
+    private var candidate = -1
+    private val scratch = HeroScanner.Scratch()
+
+    /** Ét billede taget til tiden [now] (ms). */
+    fun onFrame(px: Pixels, now: Long): State {
+        when (state.phase) {
+            Phase.SEEK, Phase.LOOK -> look(px, now)
+            Phase.FLIP -> flip(px, now)
+            Phase.SHUFFLE, Phase.PICK -> follow(empty(HeroScanner.levels(px, table!!, light)), now)
+        }
+        lastAt = now
+        return state
+    }
+
+    /** Der kom intet nyt billede: så står skærmen stille. Håndhæver også timeouts så MediaProjection aldrig hænger. */
+    fun onQuiet(now: Long): State {
+        when (state.phase) {
+            Phase.FLIP -> if (now - phaseAt > FLIP_MS) reset()
+            Phase.SHUFFLE -> {
+                if (moving && now - movedAt > STUCK_MS) reset()
+                else if (!moving && state.swaps > 0 && now - stillAt >= END_MS) {
+                    state = state.copy(phase = Phase.PICK)
+                    pickAt = now
+                }
+            }
+            Phase.PICK -> {
+                if (moving && now - movedAt > LONG_MS) reset()
+                else if (!moving && pickAt > 0L && now - pickAt > PICK_IDLE_MS) reset()
+            }
+            else -> {}
+        }
+        return state
+    }
+
+    private fun look(px: Pixels, now: Long) {
+        // Under LOOK tjekkes allBacks på hvert billede (undgår 100 ms blindvindue mellem LOOK og første bytte).
+        if (state.phase == Phase.LOOK && !HeroScanner.heroShown(px, table!!, state.slot) && allBacks(HeroScanner.levels(px, table!!, light), now)) {
+            begin(now); return
+        }
+        if (now - findAt < FIND_MS) return
+        findAt = now
+        val f = HeroScanner.find(px, scratch)
+        if (f != null && f.hero >= 0) {
+            // To billeder skal være enige: når et kort vindes, lyser det også gult et øjeblik.
+            if (state.phase == Phase.SEEK && f.hero != candidate) { candidate = f.hero; return }
+            table = f.table; light = HeroScanner.tableLight(px, f.table)
+            state = State(Phase.LOOK, f.hero); phaseAt = now; back = FloatArray(0)
+        } else if (state.phase == Phase.SEEK) candidate = -1
+        else if (state.phase == Phase.LOOK) { state = state.copy(phase = Phase.FLIP); phaseAt = now; back = FloatArray(0) }
+    }
+
+    /** Kanten er væk: vent på, at alle kort viser bagsiden. */
+    private fun flip(px: Pixels, now: Long) {
+        if (allBacks(HeroScanner.levels(px, table!!, light), now)) { begin(now); return }
+        // Kanten kan have været dækket et øjeblik (fx af nedtællingen).
+        if (now - findAt >= FIND_MS) {
+            findAt = now
+            HeroScanner.find(px, scratch)?.takeIf { it.hero >= 0 }?.let { table = it.table; light = HeroScanner.tableLight(px, it.table); state = State(Phase.LOOK, it.hero); phaseAt = now; return }
+        }
+        if (now - phaseAt > FLIP_MS) reset()
+    }
+
+    /**
+     * Bagsiderne er ens, så alle pladser er lige mørke og står stille lidt. Hvor mørke de er, måles i
+     * hver runde: det varierer lidt med telefonens farver.
+     */
+    private fun allBacks(l: FloatArray, now: Long): Boolean {
+        val same = l.max() - l.min() < 0.05f && l.average() in 0.25..0.65
+        val still = same && back.size == l.size && l.indices.all { abs(l[it] - back[it]) < 0.02f }
+        if (!still) { back = if (same) l else FloatArray(0); backAt = now }
+        return still && now - backAt >= BACK_MS
+    }
+
+    /** Hvor tom hver plads er: 0 = bagsiden ligger der, 1 = det bare bord. */
+    private fun empty(l: FloatArray) = FloatArray(l.size) { (l[it] - back[it]) / maxOf(0.05f, 1f - back[it]) }
+
+    private fun begin(now: Long) {
+        val sz = table!!.size
+        peak = FloatArray(sz); prevE = FloatArray(sz); dipped = BooleanArray(sz)
+        moving = false; movedAt = 0L; stillAt = now; beginAt = now; maxGap = 0; frames = 0
+        state = state.copy(phase = Phase.SHUFFLE, swaps = 0, sure = true)
+    }
+
+    private fun follow(e: FloatArray, now: Long) {
+        val gap = now - lastAt
+        val shuffling = state.phase == Phase.SHUFFLE
+        val busy = e.any { abs(it) >= MOVED }
+        if (shuffling) {
+            frames++
+            if (gap > maxGap) maxGap = gap
+            // Midt i et bytte skal billederne komme tæt. Mellem to bytter står kortene stille et øjeblik,
+            // men en lang pause kan have skjult et helt bytte.
+            if (gap > (if (moving) GAP_MS else PAUSE_MS)) state = state.copy(sure = false)
+        }
+        // Alle kort er væk: runden er slut.
+        if (e.all { it > 0.8f }) { reset(); return }
+        if (busy) {
+            if (moving) {
+                // To bytter lige efter hinanden: enten begge er på plads, eller et fælles kort dykkede og løftes igen med et 3. kort.
+                val (a, b) = top()
+                val bothLanded = peak[b] >= SWAPPED && abs(e[a]) < MOVED && abs(e[b]) < MOVED
+                val sharedNext = peak[b] >= SWAPPED &&
+                    ((abs(e[a]) < MOVED && dipped[b] && e[b] > prevE[b] + REBOUND) ||
+                        (abs(e[b]) < MOVED && dipped[a] && e[a] > prevE[a] + REBOUND)) &&
+                    e.indices.any { it != a && it != b && e[it] >= MOVED }
+                if (bothLanded || sharedNext) { swap(a, b); peak.fill(0f); dipped.fill(false); movedAt = now }
+            }
+            if (!moving) movedAt = now
+            moving = true
+            for (i in e.indices) {
+                if (e[i] > peak[i]) peak[i] = e[i]
+                if (peak[i] >= SWAPPED && e[i] < peak[i] * DIP_RATIO) dipped[i] = true
+            }
+        } else {
+            if (moving) {
+                val (a, b) = top()
+                if (peak[b] >= SWAPPED) swap(a, b)
+                else if (!shuffling && (peak[a] >= SWAPPED || now - movedAt >= PICK_MS)) { reset(); return }   // spilleren vendte et kort
+                else if (shuffling && peak[a] >= SWAPPED) state = state.copy(sure = false)
+                peak.fill(0f); dipped.fill(false); moving = false; stillAt = now
+            }
+            if (shuffling && now - stillAt >= END_MS && state.swaps > 0) {
+                state = state.copy(phase = Phase.PICK)
+                pickAt = now
+            }
+        }
+        e.copyInto(prevE)
+        // Et åbent kort bliver liggende (PICK), eller skærmen forlod runden uden bytter (SHUFFLE).
+        if (moving && now - movedAt > (if (state.phase == Phase.PICK) LONG_MS else STUCK_MS)) reset()
+    }
+
+    /** De to pladser, der har været mest tomme. */
+    private fun top(): Pair<Int, Int> {
+        val o = peak.indices.sortedByDescending { peak[it] }
+        return o[0] to o[1]
+    }
+
+    private fun swap(a: Int, b: Int) {
+        // En tredje tom plads betyder, at to bytter er set som ét.
+        val third = peak.indices.filter { it != a && it != b }.maxOf { peak[it] }
+        val s = state.slot
+        state = state.copy(phase = Phase.SHUFFLE, slot = if (s == a) b else if (s == b) a else s,
+            swaps = state.swaps + 1, sure = state.sure && third < MIXED)
+    }
+
+    private fun reset() { state = State(Phase.SEEK); table = null; moving = false; movedAt = 0L; findAt = -FIND_MS; pickAt = 0L; candidate = -1 }
+
+    companion object {
+        private const val MOVED = 0.09f
+        private const val SWAPPED = 0.20f
+        private const val MIXED = 0.35f
+        private const val DIP_RATIO = 0.45f
+        private const val REBOUND = 0.04f
+        private const val FIND_MS = 100L
+        private const val GAP_MS = 65L
+        private const val PAUSE_MS = 150L
+        private const val BACK_MS = 60L
+        private const val END_MS = 500L
+        private const val FLIP_MS = 2_500L
+        private const val PICK_MS = 150L
+        private const val LONG_MS = 1_500L
+        private const val STUCK_MS = 3_000L
+        private const val PICK_IDLE_MS = 60_000L
+    }
+}

@@ -62,7 +62,7 @@ jobs:
 
       # Tests that need the game's screenshots are skipped: the images are not in the repo.
       - name: Run unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+        run: ./gradlew --no-daemon -Pfull testDebugUnitTest
 
       - name: Decode release keystore
         env:
