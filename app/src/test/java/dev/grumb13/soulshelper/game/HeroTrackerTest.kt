@@ -66,6 +66,53 @@ class HeroTrackerTest {
         for (n in listOf(3, 6)) assertFalse(round(n, 3, drop = 1900L..2180L).first.sure)
     }
 
+    /** Seks kort på plads 0-5, helten flyttet fra 1 til 4, og svaret er klar. */
+    private class Answered {
+        val back = FloatArray(6) { 0.44f }
+        val tr = HeroTracker()
+        var now = 1000L
+        val answer = HeroTracker.State(HeroTracker.Phase.PICK, 4, 1)
+        fun show(ms: Long, level: (Int) -> Float) { val end = now + ms; while (now < end) { now += 16; tr.stepLevels(FloatArray(6, level), now) } }
+        init {
+            tr.startSynthetic(3, 2, 1, back, now)
+            show(200) { back[it] }
+            show(200) { if (it == 1 || it == 4) 0.95f else back[it] }
+            show(700) { back[it] }
+            assertEquals(answer, tr.state)
+        }
+    }
+
+    @Test fun remembersTheAnswerUnderAPopup() {
+        for (popup in listOf(0.15f, 0.75f)) for (ms in listOf(400L, 60_000L)) {
+            val a = Answered()
+            a.show(ms) { popup }
+            assertEquals(HeroTracker.State(HeroTracker.Phase.COVERED, 4, 1), a.tr.state)
+            a.show(100) { a.back[it] }
+            assertEquals("popup $popup i $ms ms", a.answer, a.tr.state)
+        }
+    }
+
+    /** Står popup'en helt stille, kommer der ingen nye billeder. */
+    @Test fun remembersTheAnswerUnderAStillPopup() {
+        val a = Answered()
+        a.show(16) { 0.15f }
+        assertEquals(HeroTracker.Phase.COVERED, a.tr.onQuiet(a.now + 5_000).phase)
+        a.now += 5_000
+        a.show(100) { a.back[it] }
+        assertEquals(a.answer, a.tr.state)
+    }
+
+    @Test fun startsOverWhenThePlayerPicks() {
+        val a = Answered()
+        a.show(2_000) { if (it == 4) 0.7f else a.back[it] }
+        assertEquals(HeroTracker.Phase.SEEK, a.tr.state.phase)
+        // Også når resten af kortene vendes lige efter valget.
+        val b = Answered()
+        b.show(400) { if (it == 4) 0.7f else b.back[it] }
+        b.show(2_000) { 0.7f }
+        assertEquals(HeroTracker.Phase.SEEK, b.tr.state.phase)
+    }
+
     @Test fun ignoresOtherScreens() {
         val tr = HeroTracker()
         for (c in listOf(0x202020, 0xBCA991, 0xFFD255)) repeat(20) { tr.onFrame(Pixels(w, h, IntArray(w * h) { c }), it * 100L) }

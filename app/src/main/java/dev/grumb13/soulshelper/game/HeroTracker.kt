@@ -9,7 +9,8 @@ import kotlin.math.abs
  * Et bytte varer kun 0,2-0,3 s, så der skal mange billeder i sekundet til (målt: 30 er nok, 15 ikke).
  */
 class HeroTracker {
-    enum class Phase { SEEK, LOOK, FLIP, SHUFFLE, PICK }
+    /** COVERED: svaret er fundet, men noget (en popup, notifikationer) ligger over kortene. Svaret huskes. */
+    enum class Phase { SEEK, LOOK, FLIP, SHUFFLE, PICK, COVERED }
 
     /** [slot]: heltens plads nu. [sure]: falsk, hvis et bytte kan være overset. */
     data class State(val phase: Phase, val slot: Int = -1, val swaps: Int = 0, val sure: Boolean = true)
@@ -36,8 +37,11 @@ class HeroTracker {
     private var stillAt = 0L
     private var phaseAt = 0L
     private var findAt = -FIND_MS
-    private var pickAt = 0L
     private var candidate = -1
+    // Under PICK: siden hvornår alle pladser / kun nogle af dem har set forkerte ud, og om spilleren har vendt et kort.
+    private var allAt = 0L
+    private var fewAt = 0L
+    private var picked = false
     private val scratch = HeroScanner.Scratch()
 
     /** Ét billede taget til tiden [now] (ms). */
@@ -46,6 +50,7 @@ class HeroTracker {
             Phase.SEEK, Phase.LOOK -> look(px, now)
             Phase.FLIP -> flip(px, now)
             Phase.SHUFFLE, Phase.PICK -> follow(empty(HeroScanner.levels(px, table!!, light)), now)
+            Phase.COVERED -> if (!uncover(empty(HeroScanner.levels(px, table!!, light)), now)) newRound(px, now)
         }
         lastAt = now
         return state
@@ -67,29 +72,55 @@ class HeroTracker {
     internal fun stepLevels(levels: FloatArray, now: Long): State {
         if (state.phase == Phase.SHUFFLE || state.phase == Phase.PICK) {
             follow(empty(levels), now)
-        }
+        } else if (state.phase == Phase.COVERED) uncover(empty(levels), now)
         lastAt = now
         return state
     }
 
-    /** Der kom intet nyt billede: så står skærmen stille. Håndhæver også timeouts så MediaProjection aldrig hænger. */
+    /** Bruges af HeroCapture til at springe dyre pixelkopier over i SEEK mellem FIND_MS-prøver. */
+    fun wantsFrame(now: Long): Boolean = state.phase != Phase.SEEK || now - findAt >= FIND_MS
+
+    /** Der kom intet nyt billede: så står skærmen stille. Halve bevægelser opgives efter lidt tid. */
     fun onQuiet(now: Long): State {
         when (state.phase) {
             Phase.FLIP -> if (now - phaseAt > FLIP_MS) reset()
             Phase.SHUFFLE -> {
                 if (moving && now - movedAt > STUCK_MS) reset()
-                else if (!moving && state.swaps > 0 && now - stillAt >= END_MS) {
-                    state = state.copy(phase = Phase.PICK)
-                    pickAt = now
-                }
+                else if (!moving && state.swaps > 0 && now - stillAt >= END_MS) state = state.copy(phase = Phase.PICK)
             }
-            Phase.PICK -> {
-                if (moving && now - movedAt > LONG_MS) reset()
-                else if (!moving && pickAt > 0L && now - pickAt > PICK_IDLE_MS) reset()
-            }
+            Phase.PICK -> if (!cover(now) && moving && now - movedAt > LONG_MS) reset()
             else -> {}
         }
         return state
+    }
+
+    /** Alle kort ser forkerte ud på én gang: noget ligger over dem. Vender spilleren et kort, er det kun ét. */
+    private fun cover(now: Long): Boolean {
+        if (state.phase != Phase.PICK || picked || allAt == 0L || now - allAt < COVER_MS) return false
+        state = state.copy(phase = Phase.COVERED)
+        candidate = -1
+        return true
+    }
+
+    /** Sandt, når dækket er afklaret: kortene ligger der igen, som de gjorde, eller bordet er tomt. */
+    private fun uncover(e: FloatArray, now: Long): Boolean {
+        if (e.all { it > 0.8f }) { reset(); return true }
+        if (e.any { abs(it) >= MOVED }) return false
+        peak.fill(0f); dipped.fill(false); e.copyInto(prevE)
+        moving = false; stillAt = now; allAt = 0L; fewAt = 0L; picked = false
+        state = state.copy(phase = Phase.PICK)
+        return true
+    }
+
+    /** Under et dække kan en ny runde være startet: to billeder skal være enige om helten. */
+    private fun newRound(px: Pixels, now: Long) {
+        if (now - findAt < FIND_MS) return
+        findAt = now
+        val f = HeroScanner.find(px, scratch)
+        if (f == null || f.hero < 0) { candidate = -1; return }
+        if (f.hero != candidate) { candidate = f.hero; return }
+        table = f.table; light = HeroScanner.tableLight(px, f.table)
+        state = State(Phase.LOOK, f.hero); phaseAt = now; back = FloatArray(0)
     }
 
     private fun look(px: Pixels, now: Long) {
@@ -106,7 +137,7 @@ class HeroTracker {
             table = f.table; light = HeroScanner.tableLight(px, f.table)
             state = State(Phase.LOOK, f.hero); phaseAt = now; back = FloatArray(0)
         } else if (state.phase == Phase.SEEK) candidate = -1
-        else if (state.phase == Phase.LOOK) { state = state.copy(phase = Phase.FLIP); phaseAt = now; back = FloatArray(0) }
+        else if (state.phase == Phase.LOOK) { state = state.copy(phase = Phase.FLIP); phaseAt = now }
     }
 
     /** Kanten er væk: vent på, at alle kort viser bagsiden. */
@@ -137,7 +168,7 @@ class HeroTracker {
     private fun begin(now: Long) {
         val sz = table!!.size
         peak = FloatArray(sz); prevE = FloatArray(sz); dipped = BooleanArray(sz)
-        moving = false; movedAt = 0L; stillAt = now; beginAt = now; maxGap = 0; frames = 0
+        moving = false; movedAt = 0L; allAt = 0L; fewAt = 0L; picked = false; stillAt = now; beginAt = now; maxGap = 0; frames = 0
         state = state.copy(phase = Phase.SHUFFLE, swaps = 0, sure = true)
     }
 
@@ -167,6 +198,11 @@ class HeroTracker {
             }
             if (!moving) movedAt = now
             moving = true
+            if (state.phase == Phase.PICK) {
+                if (e.all { abs(it) >= MOVED }) { fewAt = 0L; if (allAt == 0L) allAt = now }
+                else { allAt = 0L; if (fewAt == 0L) fewAt = now; if (now - fewAt >= PICK_MS) picked = true }
+                if (cover(now)) return
+            }
             for (i in e.indices) {
                 if (e[i] > peak[i]) peak[i] = e[i]
                 if (peak[i] >= SWAPPED && e[i] < peak[i] * DIP_RATIO) dipped[i] = true
@@ -179,13 +215,12 @@ class HeroTracker {
                 else if (shuffling && peak[a] >= SWAPPED) state = state.copy(sure = false)
                 peak.fill(0f); dipped.fill(false); moving = false; stillAt = now
             }
-            if (shuffling && now - stillAt >= END_MS && state.swaps > 0) {
-                state = state.copy(phase = Phase.PICK)
-                pickAt = now
-            }
+            allAt = 0L; fewAt = 0L; picked = false
+            if (shuffling && now - stillAt >= END_MS && state.swaps > 0) state = state.copy(phase = Phase.PICK)
         }
         e.copyInto(prevE)
-        // Et åbent kort bliver liggende (PICK), eller skærmen forlod runden uden bytter (SHUFFLE).
+        // Et åbent kort bliver liggende (PICK), eller noget andet dækker kortene (SHUFFLE). Ligger kortene stille,
+        // huskes helten, uanset hvor længe spilleren venter; HelperService slukker kun optagelsen, når der ikke er noget at huske.
         if (moving && now - movedAt > (if (state.phase == Phase.PICK) LONG_MS else STUCK_MS)) reset()
     }
 
@@ -203,7 +238,7 @@ class HeroTracker {
             swaps = state.swaps + 1, sure = state.sure && third < MIXED)
     }
 
-    private fun reset() { state = State(Phase.SEEK); table = null; moving = false; movedAt = 0L; findAt = -FIND_MS; pickAt = 0L; candidate = -1 }
+    private fun reset() { state = State(Phase.SEEK); table = null; moving = false; movedAt = 0L; findAt = -FIND_MS; candidate = -1 }
 
     companion object {
         private const val MOVED = 0.09f
@@ -219,8 +254,9 @@ class HeroTracker {
         private const val END_MS = 500L
         private const val FLIP_MS = 2_500L
         private const val PICK_MS = 150L
+        /** Længere end to bytter lige efter hinanden kan få alle tre kort til at være i bevægelse. */
+        private const val COVER_MS = 250L
         private const val LONG_MS = 1_500L
         private const val STUCK_MS = 3_000L
-        private const val PICK_IDLE_MS = 60_000L
     }
 }

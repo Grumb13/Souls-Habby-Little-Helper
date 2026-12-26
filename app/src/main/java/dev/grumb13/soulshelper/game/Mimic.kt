@@ -102,7 +102,7 @@ object Mimic {
         var bestCell = -1; var bestArea = 0; var bestBombs = bombs; var bestWalls = 0L
         each(candidates) { b ->
             if (cancelled()) return null
-            if (bestCell >= 0 && System.nanoTime() > deadline) return@each
+            if (System.nanoTime() > deadline) return@each
             val o = open and bit(b).inv()
             val h = hops(o, at)
             if (h and EDGE != 0L) return@each

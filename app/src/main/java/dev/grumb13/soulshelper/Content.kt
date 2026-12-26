@@ -36,7 +36,7 @@ object Content {
                 Section("Goal", "Reach the round chest (20 of 25 tiles) with as few blocks as possible. With the best play it takes about 5.5 blocks on average: some rounds take 5, others 6 or more, because the blocks are random."),
                 Section("What it reads", "The board, your current block and the block in Hold."),
                 Section("How it chooses", "It tries every place for both blocks. A finished table tells how many blocks are still needed on average afterwards, whatever comes next. It picks the place with the lowest number."),
-                Section("On the screen", "The tiles your block will flip turn blue-violet, and the white dot is the tile to tap. If Hold should be used, Hold gets a frame or a ring."),
+                Section("On the screen", "The tiles your block will flip turn blue-violet, and the white dot is the tile to tap. If you should swap with Hold first, only the ⇌ button is marked. The tiles are shown after the swap."),
                 Section("When it updates", "After every block. If you tap somewhere else, it continues from the board you have."),
                 Section("Full board", "In Tools you can change the goal to all 25 tiles. Then it also suggests Flip All when that is cheapest."),
             ) + helperCommon, preview = ToolId.LUCKY),

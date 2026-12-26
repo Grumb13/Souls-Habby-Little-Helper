@@ -39,7 +39,7 @@ class AllToolsLogicTest {
                     g.color = Color(0x7A5B41); g.fillRoundRect(cx - half, cy - half, half * 2, half * 2, (13 * s).toInt(), (13 * s).toInt())
                 }
             }
-            g.color = Color(0x2B2638)
+            g.color = Color(0x423A52)
             g.fillRoundRect((97 * s).toInt(), (yOff + 888 * s).toInt(), (81 * s).toInt(), (80 * s).toInt(), (12 * s).toInt(), (12 * s).toInt())
             g.fillRoundRect((205 * s).toInt(), (yOff + 880 * s).toInt(), (130 * s).toInt(), (100 * s).toInt(), (14 * s).toInt(), (14 * s).toInt())
             fun drawShape(sh: Shape, cx: Float, cy: Float, refPitch: Float, rgb: Int) {

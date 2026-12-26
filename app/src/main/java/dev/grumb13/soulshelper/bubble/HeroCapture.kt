@@ -81,6 +81,7 @@ class HeroCapture : Service() {
 
     private fun begin(code: Int, data: Intent) {
         close()
+        latest = null
         val mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data) ?: error("no projection")
         projection = mp
         val b = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
@@ -124,7 +125,7 @@ class HeroCapture : Service() {
 
     override fun onDestroy() {
         val mine = current === this || current == null
-        if (mine) { running = false; listener = null; current = null }
+        if (mine) { running = false; listener = null; latest = null; current = null }
         close()
         if (mine) HelperService.heroStopped()
         super.onDestroy()
@@ -151,9 +152,12 @@ class HeroCapture : Service() {
             // Alle billeder i køen læses; et sprunget over kunne være et bytte.
             while (true) {
                 val im = try { r.acquireNextImage() } catch (e: IllegalStateException) { return } ?: return
+                val ts = im.timestamp / 1_000_000
+                val want = tracker.wantsFrame(ts)
                 try {
+                    if (!want) continue
                     copy(im)
-                    frameAt = im.timestamp / 1_000_000; seenAt = SystemClock.uptimeMillis()
+                    frameAt = ts; seenAt = SystemClock.uptimeMillis()
                 } finally { im.close() }
                 report(tracker.onFrame(px, frameAt))
             }
@@ -176,9 +180,13 @@ class HeroCapture : Service() {
             // Under blandingen ændrer pladsen sig hele tiden; det skal ikke vises.
             if (st.phase == l.phase && (st.phase == HeroTracker.Phase.SHUFFLE || st == l)) { last = st; return }
             last = st
-            listener?.invoke(st, tracker.table, tracker.rate, tracker.maxGap)
+            val snap = Snapshot(st, tracker.table, tracker.rate, tracker.maxGap)
+            latest = snap
+            listener?.invoke(snap.state, snap.table, snap.rate, snap.maxGap)
         }
     }
+
+    private data class Snapshot(val state: HeroTracker.State, val table: HeroTable?, val rate: Int, val maxGap: Long)
 
     companion object {
         private const val TAG = "SoulsHelper"
@@ -187,11 +195,15 @@ class HeroCapture : Service() {
 
         @Volatile var running = false; private set
         @Volatile private var listener: ((HeroTracker.State, HeroTable?, Int, Long) -> Unit)? = null
+        @Volatile private var latest: Snapshot? = null
         private var current: HeroCapture? = null
 
-        fun listen(l: (HeroTracker.State, HeroTable?, Int, Long) -> Unit) { listener = l }
+        fun listen(l: (HeroTracker.State, HeroTable?, Int, Long) -> Unit) {
+            listener = l
+            latest?.let { l(it.state, it.table, it.rate, it.maxGap) }
+        }
 
         /** Slukker optagelsen (kun main-tråden). */
-        fun stop() { listener = null; running = false; current?.stopSelf(); current = null }
+        fun stop() { listener = null; latest = null; running = false; current?.stopSelf(); current = null }
     }
 }

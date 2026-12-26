@@ -151,7 +151,7 @@ class BingoTracker {
     private var hidden = 0
 
     /** Ny aflæsning er på vej, men ikke bekræftet endnu: tag næste billede hurtigt. */
-    val settling get() = last != state.open || (state.phase == Phase.COVERED && runs == 1) ||
+    val settling get() = (last >= 0 && last != state.open) || (state.phase == Phase.COVERED && runs == 1) ||
         hidden in 1 until HIDE_AFTER || state.phase == Phase.WAITING
 
     /** [open]: de åbne felter, eller null når pladen ikke kan ses klart. */

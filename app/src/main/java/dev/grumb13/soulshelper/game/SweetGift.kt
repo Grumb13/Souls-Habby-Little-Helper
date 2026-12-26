@@ -335,8 +335,11 @@ class SweetGiftTracker {
     private var committedGolds: Long = 0L
     private var pendingBoard: SweetGift.Board? = null
     private var pendingRuns: Int = 0
+    /** Det sidst aflæste antal bytter; gælder først, når det er læst to gange. */
+    private var lastRead: Int? = null
 
     fun reset() {
+        lastRead = null
         swapsLeft = SweetGift.MAX_SWAPS
         lastBoard = null
         committedGates = 0L
@@ -351,8 +354,13 @@ class SweetGiftTracker {
      */
     fun onReading(board: SweetGift.Board?): Int {
         if (board == null) { pendingBoard = null; pendingRuns = 0; return swapsLeft }
-        if (board == pendingBoard) pendingRuns++ else { pendingBoard = board; pendingRuns = 1 }
-        if (lastBoard == null || pendingRuns >= 2) return update(board)
+        // Tallet bekræftes for sig: flimrer det, må det hverken holde brættet tilbage eller selv slå igennem.
+        val read = board.swapsLeft
+        val sure = if (lastBoard == null || read == lastRead) read else null
+        if (read != null) lastRead = read
+        val key = board.copy(swapsLeft = null)
+        if (key == pendingBoard) pendingRuns++ else { pendingBoard = key; pendingRuns = 1 }
+        if (lastBoard == null || pendingRuns >= 2) return update(board.copy(swapsLeft = sure))
         return swapsLeft
     }
 
@@ -382,7 +390,7 @@ class SweetGiftTracker {
             }
         }
         // Det, der står på skærmen, slår vores egen optælling (fx startet midt i en runde eller fortrudt bytte).
-        if (board.bar == SweetGift.BarState.CAN_SWAP) board.swapsLeft?.let { swapsLeft = it }
+        if (board.bar == SweetGift.BarState.CAN_SWAP) board.swapsLeft?.let { swapsLeft = it.coerceIn(0, SweetGift.MAX_SWAPS) }
         lastBoard = board
         return swapsLeft
     }

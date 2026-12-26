@@ -77,10 +77,12 @@ class BubbleView(ctx: Context) : View(ctx) {
                 duration = 2400; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
                 addUpdateListener { phase = it.animatedValue as Float; invalidate() }
                 start()
+                if (!isShown) pause()
             }
         } else if (!need) { anim?.cancel(); anim = null }
     }
 
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); syncAnim() }
     override fun onDetachedFromWindow() { anim?.cancel(); anim = null; super.onDetachedFromWindow() }
     override fun onVisibilityAggregated(v: Boolean) { super.onVisibilityAggregated(v); anim.run(v) }
 
@@ -288,6 +290,7 @@ class MarkView(ctx: Context) : View(ctx) {
             // En kalibrering er kun et glimt: ryd den til sidst, så hjørnerne ikke bliver stående.
             addUpdateListener { t = it.animatedValue as Float; if (!loop && t >= 1f) { tiles = null; if (calibrating) { calibrating = false; grid = null } }; invalidate() }
             start()
+            if (!isShown) pause()
         }
     }
 
@@ -416,7 +419,12 @@ class MarkView(ctx: Context) : View(ctx) {
         val s = sug ?: return
         val h = g.tileSize / 2
         when (s) {
-            is Suggestion.Place -> {
+            // Ét skridt ad gangen: før byttet vises kun ⇌. Ellers lægger et tryk på prikken den aktuelle blok
+            // i stedet for den viste. Felterne kommer, så snart byttet er aflæst.
+            is Suggestion.Place -> if (s.useHold) {
+                val x = g.refX(191f); val y = g.refY(928f)
+                ring(c, x, y, 17f * g.scale); tapDot(c, x, y)
+            } else {
                 // Felterne der vendes: præcis feltets form (53/55 af afstanden, samme hjørneradius som spillet).
                 for (r in 0 until Board.N) for (col in 0 until Board.N) {
                     if (s.newCells and Board.bit(r, col) == 0) continue
@@ -424,7 +432,6 @@ class MarkView(ctx: Context) : View(ctx) {
                     tileMark(c, x, y, h, g.tileRadius)
                 }
                 tapDot(c, g.cx(s.col), g.cy(s.row))
-                if (s.useHold) ring(c, g.refX(191f), g.refY(928f), 17f * g.scale)
             }
             is Suggestion.PutInHold -> {
                 p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(2.5f); p.color = Ui.CYAN

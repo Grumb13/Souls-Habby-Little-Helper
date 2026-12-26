@@ -134,7 +134,7 @@ object SweetGiftScanner {
      */
     private fun readSwaps(px: Pixels, g: SweetGiftGrid): Int? {
         val c = swapLikeness(px, g) ?: return null
-        return if (c >= SAME_DIGIT) 2 else if (c <= OTHER_DIGIT) 1 else null
+        return if (c >= SAME_DIGIT) 2 else if (c in MIN_OTHER_DIGIT..OTHER_DIGIT) 1 else null
     }
 
     /** Hvor ens tæller og nævner er (-1..1). */
@@ -142,7 +142,7 @@ object SweetGiftScanner {
         val k = g.scale
         val x0 = (g.cx + 0.45f * g.pitch).toInt(); val x1 = (g.cx + 1.75f * g.pitch).toInt()
         val y0 = (g.cy + 3.62f * g.pitch - 9f * k).toInt(); val y1 = (g.cy + 3.62f * g.pitch + 9f * k).toInt()
-        if (x0 < 0 || y0 < 0 || x1 >= px.width || y1 >= px.height) return null
+        if (x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 || x1 > px.width || y1 > px.height) return null
         val w = x1 - x0; val h = y1 - y0
         val lum = IntArray(w * h) { i ->
             val p = px[x0 + i % w, y0 + i / w]
@@ -153,11 +153,13 @@ object SweetGiftScanner {
         if (top - back < 30) return null
         val lit = back + (top - back) / 2
         val right = (w - 1 downTo 0).firstOrNull { x -> (0 until h).count { lum[it * w + x] > lit } >= 2 } ?: return null
+        if (right == w - 1) return null
         val dw = (8f * k).toInt()
         val a = right - dw + 1
         if (dw < 5 || a - (16f * k).toInt() < 0) return null
         // Tælleren ligger ca. 14 referencepixels til venstre; prøv lidt til begge sider.
         var best = -1f
+        var found = false
         for (d in (12.5f * k).toInt()..(16f * k).toInt()) {
             var sa = 0f; var sb = 0f; var aa = 0f; var bb = 0f; var ab = 0f
             for (y in 0 until h) for (x in 0 until dw) {
@@ -166,9 +168,9 @@ object SweetGiftScanner {
             }
             val n = (h * dw).toFloat()
             val va = aa - sa * sa / n; val vb = bb - sb * sb / n
-            if (va > 0 && vb > 0) best = max(best, (ab - sa * sb / n) / sqrt(va * vb))
+            if (va > 0 && vb > 0) { best = max(best, (ab - sa * sb / n) / sqrt(va * vb)); found = true }
         }
-        return best
+        return if (found) best else null
     }
 
     /**
@@ -489,6 +491,7 @@ object SweetGiftScanner {
 
     private const val SAME_DIGIT = 0.80f
     private const val OTHER_DIGIT = 0.65f
+    private const val MIN_OTHER_DIGIT = 0.05f
 
     private const val GATE_WOOD_MIN = 0.62f
     private const val GOLD_SIDE_MIN = 0.15f

@@ -3,6 +3,7 @@ package dev.grumb13.soulshelper
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -43,6 +44,17 @@ class TestBenchActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setupTool(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        activeView?.onStopBench()
+        setupTool(intent)
+    }
+
+    private fun setupTool(intent: Intent) {
         val tool = intent.getStringExtra(EXTRA_TOOL)?.let { name -> ToolId.entries.firstOrNull { it.name == name } } ?: ToolId.LUCKY
         val ev = Content.events.first { it.tool == tool }
 
@@ -101,6 +113,9 @@ class TestBenchActivity : Activity() {
         root.setOnApplyWindowInsetsListener { _, ins ->
             val nav = ins.getInsets(WindowInsets.Type.navigationBars())
             barLp.bottomMargin = nav.bottom + dp(14)
+            bench.bottomInset = nav.bottom + dp(if (extra == null) 88 else 132)
+            bench.onInsetsChanged()
+            bench.invalidate()
             bar.requestLayout()
             ins
         }
@@ -134,8 +149,11 @@ class TestBenchActivity : Activity() {
 
 private abstract class BenchView(ctx: Context) : View(ctx) {
     open val primaryLabel: String = "Reset"
+    var bottomInset: Int = 0
+    protected fun effW(): Float = minOf(width.toFloat(), height * 9f / 16f)
     abstract fun onPrimary()
     open fun extraControl(ctx: Context): View? = null
+    open fun onInsetsChanged() = Unit
     open fun onStopBench() = Unit
 }
 
@@ -144,54 +162,93 @@ private abstract class BenchView(ctx: Context) : View(ctx) {
 /** Syntetisk 5×5 Lucky Puzzle-bræt i nøjagtige referencekoordinater og farver for Calibrator + Detector. */
 private class LuckyBenchView(ctx: Context, private val onStatus: (String) -> Unit) : BenchView(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFD8D4EA.toInt(); textAlign = Paint.Align.CENTER }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFD8D4EA.toInt(); textAlign = Paint.Align.CENTER; typeface = Ui.BOLD }
     private val rnd = Random(SystemClock.uptimeMillis())
     private var mask = 0
     private var current: Shape = nextShape()
     private var hold: Shape? = null
     private var placements = 0
+    private var previewPos: Pair<Int, Int>? = null
+    private var downX = 0f
+    private var downY = 0f
 
     init { updateStatus() }
 
-    private val s get() = width / 540f
-    private val yOff get() = minOf((height - 1202f * s) / 2f, height - context.dp(92f) - 1004f * s)
-    private fun x(v: Float) = v * s
+    private val s get() = effW() / 540f
+    private val xOff get() = (width - 540f * s) / 2f
+    private val yOff get() = minOf((height - 1202f * s) / 2f, height - maxOf(bottomInset, context.dp(92)) - 1012f * s)
+    private fun x(v: Float) = xOff + v * s
     private fun y(v: Float) = yOff + v * s
     private val grid get() = BoardGrid(x(BoardGrid.REF_X0), y(BoardGrid.REF_Y0), BoardGrid.REF_PITCH * s)
 
     private fun nextShape() = Shape.entries[rnd.nextInt(Shape.entries.size)]
 
     override fun onPrimary() {
-        mask = 0; current = nextShape(); hold = null; placements = 0
+        mask = 0; current = nextShape(); hold = null; placements = 0; previewPos = null
         updateStatus(); invalidate()
     }
 
     private fun updateStatus() {
         val n = Board.count(mask)
-        onStatus("Flipped $n/25 · $placements move${if (placements == 1) "" else "s"} · tap tile or Hold")
+        val pv = previewPos
+        onStatus(when {
+            n >= Board.CELLS -> "Board complete (25/25) · $placements moves"
+            pv != null -> "Previewing ${current.label} · tap Choose or Cancel"
+            else -> "Flipped $n/25 · $placements move${if (placements == 1) "" else "s"} · tap tile or Hold"
+        })
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { downX = e.x; downY = e.y; return true }
         if (e.actionMasked != MotionEvent.ACTION_UP) return true
+        if (hypot(e.x - downX, e.y - downY) > context.dp(20f)) return true
+
+        val pv = previewPos
+        if (pv != null) {
+            val cancelBox = RectF(x(96f), y(896f), x(232f), y(972f))
+            val chooseBox = RectF(x(246f), y(896f), x(382f), y(972f))
+            if (cancelBox.contains(e.x, e.y)) {
+                previewPos = null; updateStatus(); invalidate(); return true
+            }
+            if (chooseBox.contains(e.x, e.y)) {
+                mask = Board.place(mask, current, pv.first, pv.second)
+                placements++
+                current = nextShape()
+                previewPos = null
+                updateStatus(); invalidate(); return true
+            }
+            val g = grid; val h = g.tileSize / 2f
+            for (r in 0 until Board.N) for (c in 0 until Board.N) {
+                if (e.x in g.cx(c) - h..g.cx(c) + h && e.y in g.cy(r) - h..g.cy(r) + h) {
+                    if (Board.isValid(mask, current, r, c)) {
+                        previewPos = r to c; updateStatus(); invalidate()
+                    }
+                    return true
+                }
+            }
+            return true
+        }
+
+        if (Board.count(mask) >= Board.CELLS) return true
         val g = grid; val h = g.tileSize / 2f
         for (r in 0 until Board.N) for (c in 0 until Board.N) {
             if (e.x in g.cx(c) - h..g.cx(c) + h && e.y in g.cy(r) - h..g.cy(r) + h) {
                 if (Board.isValid(mask, current, r, c)) {
-                    mask = Board.place(mask, current, r, c)
-                    placements++
-                    current = nextShape()
+                    previewPos = r to c
                     updateStatus(); invalidate()
                 }
                 return true
             }
         }
-        val holdBox = RectF(x(97f), y(888f), x(178f), y(968f))
-        val swapBox = RectF(x(178f), y(900f), x(208f), y(956f))
-        if (holdBox.contains(e.x, e.y) && hold == null) {
-            hold = current; current = nextShape(); updateStatus(); invalidate()
-        } else if ((holdBox.contains(e.x, e.y) || swapBox.contains(e.x, e.y)) && hold != null) {
-            val t = hold!!; hold = current; current = t; updateStatus(); invalidate()
+        val holdSwapBox = RectF(x(84f), y(876f), x(218f), y(988f))
+        if (holdSwapBox.contains(e.x, e.y)) {
+            if (hold == null) {
+                hold = current; current = nextShape()
+            } else {
+                val t = hold!!; hold = current; current = t
+            }
+            updateStatus(); invalidate()
         }
         return true
     }
@@ -208,10 +265,18 @@ private class LuckyBenchView(ctx: Context, private val onStatus: (String) -> Uni
         // 25 felter (51 px ud af 55 px pitch → 4 px rene fuger i reference-skala).
         val half = 25.5f * s
         val rad = 6.5f * s
+        val pv = previewPos
+        val pvMask = if (pv != null) Board.cover(current, pv.first, pv.second) else 0
         for (r in 0 until Board.N) for (col in 0 until Board.N) {
             val cx = g.cx(col); val cy = g.cy(r)
-            val flipped = mask and Board.bit(r, col) != 0
-            if (flipped) {
+            val bit = Board.bit(r, col)
+            val flipped = mask and bit != 0
+            val inPv = pvMask and bit != 0
+            if (inPv) {
+                // Grøn forhåndsvisning i Detector.classify's grønne bånd (g > r og (g-r)/g >= 0.30).
+                p.color = 0xFF39C868.toInt()
+                c.drawRoundRect(cx - half, cy - half, cx + half, cy + half, rad, rad, p)
+            } else if (flipped) {
                 p.color = 0xFFE9DCC0.toInt()
                 c.drawRoundRect(cx - half, cy - half, cx + half, cy + half, rad, rad, p)
                 p.color = 0xFFD4A843.toInt()
@@ -223,18 +288,29 @@ private class LuckyBenchView(ctx: Context, private val onStatus: (String) -> Uni
             }
         }
 
-        // Hold-boks, byt-knap (⇌) og aktuel blok-boks.
-        p.color = 0xFF2B2638.toInt()
-        c.drawRoundRect(x(97f), y(888f), x(178f), y(968f), 12f * s, 12f * s, p)
-        c.drawRoundRect(x(205f), y(880f), x(335f), y(980f), 14f * s, 14f * s, p)
-        text.textSize = 18f * s
-        c.drawText("⇌", x(191f), y(934f), text)
-        text.textSize = 11f * s
-        c.drawText("HOLD", x(137.5f), y(984f), text)
-        c.drawText("CURRENT", x(270f), y(996f), text)
+        if (pv != null) {
+            p.color = 0xFF5A4E44.toInt()
+            c.drawRoundRect(x(96f), y(900f), x(232f), y(964f), 14f * s, 14f * s, p)
+            // Varm smaragdgrøn (b - r = 6 <= 30), så knappen aldrig forveksles med Detector.isTeal() i CURRENT-boksen.
+            p.color = 0xFF3A8A40.toInt()
+            c.drawRoundRect(x(246f), y(900f), x(382f), y(964f), 14f * s, 14f * s, p)
+            text.textSize = 16f * s
+            c.drawText("Cancel", x(164f), y(938f), text)
+            c.drawText("Choose", x(314f), y(938f), text)
+        } else {
+            // Hold-boks, byt-knap (⇌) og aktuel blok-boks (R+G+B = 206 >= 150, så tomme celler ikke rammer Detector.isUnknown).
+            p.color = 0xFF423A52.toInt()
+            c.drawRoundRect(x(97f), y(888f), x(178f), y(968f), 12f * s, 12f * s, p)
+            c.drawRoundRect(x(205f), y(880f), x(335f), y(980f), 14f * s, 14f * s, p)
+            text.textSize = 18f * s
+            c.drawText("⇌", x(191f), y(934f), text)
+            text.textSize = 11f * s
+            c.drawText("HOLD", x(137.5f), y(984f), text)
+            c.drawText("CURRENT", x(270f), y(996f), text)
 
-        drawShape(c, current, x(270f), y(930f), 26f, 0xFF3FE0C5.toInt())
-        hold?.let { drawShape(c, it, x(137.5f), y(928f), 18.5f, 0xFF56948F.toInt()) }
+            drawShape(c, current, x(270f), y(930f), 26f, 0xFF3FE0C5.toInt())
+            hold?.let { drawShape(c, it, x(137.5f), y(928f), 18.5f, 0xFF56948F.toInt()) }
+        }
     }
 
     private fun drawShape(c: Canvas, sh: Shape, cx: Float, cy: Float, refPitch: Float, col: Int) {
@@ -311,11 +387,13 @@ private class PetBenchView(ctx: Context, private val onStatus: (String) -> Unit)
             locked = false
             countdown = 0
             for (i in open.indices) if (!matched[i]) open[i] = false
+            val donePairs = matched.count { it } / 2
+            onStatus(if (donePairs == 6) "All 6 pairs found!" else "$donePairs/6 pairs · tap two matching cards")
             invalidate()
         }
     }
 
-    private fun grid() = PetGrid(width / 2f, height * 0.52f, width / 540f)
+    private fun grid() = PetGrid(width / 2f, height * 0.50f, effW() / 540f)
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -395,10 +473,14 @@ private class BingoBenchView(ctx: Context, private val onStatus: (String) -> Uni
 
     override fun onStopBench() {
         handler.removeCallbacksAndMessages(null)
-        if (waiting) { waiting = false; updateStatus(); invalidate() }
+        if (waiting) {
+            val closed = (0 until Bingo.CELLS).filter { open shr it and 1 == 0 }
+            if (closed.isNotEmpty() && Integer.bitCount(open) % 2 == 1) open = open or (1 shl closed[rnd.nextInt(closed.size)])
+            waiting = false; updateStatus(); invalidate()
+        }
     }
 
-    private fun grid() = BingoGrid(width / 2f, height * 0.52f, width / 540f)
+    private fun grid() = BingoGrid(width / 2f, height * 0.50f, effW() / 540f)
 
     private fun updateStatus() {
         val n = Integer.bitCount(open); val b = Bingo.bingos(open)
@@ -470,11 +552,14 @@ private class MimicBenchView(ctx: Context, private val onStatus: (String) -> Uni
 
     private fun newBoard() {
         handler.removeCallbacksAndMessages(null)
-        var m = Mimic.ALL
-        while (java.lang.Long.bitCount(m) > Mimic.CELLS - Mimic.HOLES) {
-            val t = rnd.nextInt(Mimic.CELLS)
-            if (t != 24) m = m and Mimic.bit(t).inv()
-        }
+        var m: Long
+        do {
+            m = Mimic.ALL
+            while (java.lang.Long.bitCount(m) > Mimic.CELLS - Mimic.HOLES) {
+                val t = rnd.nextInt(Mimic.CELLS)
+                if (t != 24) m = m and Mimic.bit(t).inv()
+            }
+        } while (Mimic.hops(m, 24) == 0L)
         open = m; at = 24; moving = false
         updateStatus(); invalidate()
     }
@@ -482,10 +567,15 @@ private class MimicBenchView(ctx: Context, private val onStatus: (String) -> Uni
     override fun onPrimary() = newBoard()
     override fun onStopBench() {
         handler.removeCallbacksAndMessages(null)
-        if (moving) { moving = false; updateStatus(); invalidate() }
+        if (moving) {
+            val h = Mimic.hops(open, at)
+            val choices = (0 until Mimic.CELLS).filter { h and Mimic.bit(it) != 0L }
+            if (choices.isNotEmpty()) at = choices[rnd.nextInt(choices.size)]
+            moving = false; updateStatus(); invalidate()
+        }
     }
 
-    private fun grid() = MimicGrid(width / 2f, height * 0.52f, width / 540f)
+    private fun grid() = MimicGrid(width / 2f, height * 0.50f, effW() / 540f)
 
     private fun updateStatus() {
         val left = maxOf(0, Mimic.bombsLeft(open))
@@ -602,15 +692,20 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
         })
     }
 
+    private fun heroScale() = effW() / 360f
+    private fun heroXOff(k: Float) = (width - 360f * k) / 2f
+    private fun heroYOff(k: Float) = minOf((height - 801f * k) / 2f, height - maxOf(bottomInset, context.dp(132)) - 662f * k)
+
     private fun slotCoords(n: Int): List<Pair<Float, Float>> {
-        val k = width / 360f
-        val yOff = (height - 801f * k) / 2f
+        val k = heroScale()
+        val xOff = heroXOff(k)
+        val yOff = heroYOff(k)
         val raw = when (n) {
             3 -> listOf(86f to 531f, 180f to 531f, 273f to 531f)
             4 -> listOf(127f to 485f, 233f to 485f, 127f to 586f, 233f to 586f)
             else -> listOf(90f to 485f, 180f to 485f, 270f to 485f, 90f to 586f, 180f to 586f, 270f to 586f)
         }
-        return raw.map { (x, y) -> x * k to (yOff + y * k) }
+        return raw.map { (x, y) -> (xOff + x * k) to (yOff + y * k) }
     }
 
     private fun resetIdle() {
@@ -629,9 +724,21 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
         order = cards.toMutableList()
     }
 
+    override fun onInsetsChanged() {
+        if (width > 0 && height > 0 && cards.isNotEmpty() && phase != "SHUFFLE") {
+            val at = slotCoords(order.size)
+            for (i in order.indices) { order[i].x = at[i].first; order[i].y = at[i].second }
+        }
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (cards.isEmpty() && w > 0) setupCards()
+        if (w <= 0 || h <= 0) return
+        if (cards.isEmpty()) setupCards()
+        else {
+            val at = slotCoords(order.size)
+            for (i in order.indices) { order[i].x = at[i].first; order[i].y = at[i].second }
+        }
     }
 
     override fun onPrimary() {
@@ -698,7 +805,7 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked != MotionEvent.ACTION_UP || phase != "PICK") return true
-        val k = width / 360f
+        val k = heroScale()
         val hw = (if (cards.size == 3) 80f else 70f) * k / 2f
         val hh = (if (cards.size == 3) 104f else 90f) * k / 2f
         for (card in order) {
@@ -715,16 +822,18 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
     override fun onDraw(c: Canvas) {
         c.drawColor(0xFF463226.toInt())
         if (width == 0) return
-        val k = width / 360f
-        val yOff = (height - 801f * k) / 2f
+        val k = heroScale()
+        val xOff = heroXOff(k)
+        val yOff = heroYOff(k)
         // Varm beige bord (188, 169, 145) – nøjagtig farve for HeroScanner.isTable.
         p.style = Paint.Style.FILL
         p.color = 0xFFBCA991.toInt()
-        c.drawRect(24f * k, yOff + 425f * k, 336f * k, yOff + 652f * k, p)
+        c.drawRect(xOff + 24f * k, yOff + 425f * k, xOff + 336f * k, yOff + 652f * k, p)
 
         val cw = (if (cards.size == 3) 80f else 70f) * k
         val ch = (if (cards.size == 3) 104f else 90f) * k
-        for (card in cards) {
+        val sorted = cards.sortedBy { if (it === swapA || it === swapB) 1 else 0 }
+        for (card in sorted) {
             if (faceUp && card.hero) {
                 p.color = 0xFFFDD255.toInt()
                 c.drawRect(card.x - cw / 2f - 3.5f * k, card.y - ch / 2f - 3.5f * k, card.x + cw / 2f + 3.5f * k, card.y + ch / 2f + 3.5f * k, p)
@@ -799,14 +908,23 @@ private class SweetBenchView(ctx: Context, private val onStatus: (String) -> Uni
         if (busy) newRound(false)
     }
 
-    private fun grid() = SweetGiftGrid(width * 0.565f, height * 0.46f, width / 540f)
+    private fun grid(): SweetGiftGrid {
+        val k = effW() / 540f
+        val pitch = SweetGiftGrid.PITCH * k
+        val cx = width * 0.5f + 0.566f * pitch
+        val maxCy = height - maxOf(bottomInset, context.dp(132)) - 5.2f * pitch
+        val cy = minOf(height * 0.45f, maxCy).coerceAtLeast(4.3f * pitch)
+        return SweetGiftGrid(cx, cy, k)
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked != MotionEvent.ACTION_UP || busy) return true
         val g = grid()
         if (!editing) {
-            if (left > 0 && e.y in g.cy + 3.3f * g.pitch..g.cy + 4f * g.pitch) { editing = true; refresh() }
+            if (left > 0 && e.x in g.cx - 3.4f * g.pitch..g.cx + 2.4f * g.pitch && e.y in g.cy + 3.3f * g.pitch..g.cy + 4f * g.pitch) {
+                editing = true; refresh()
+            }
             return true
         }
         if (e.y in g.cy + 3.95f * g.pitch..g.cy + 4.9f * g.pitch) {

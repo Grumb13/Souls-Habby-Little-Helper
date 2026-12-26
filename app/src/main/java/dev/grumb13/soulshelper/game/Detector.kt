@@ -161,7 +161,7 @@ object Detector {
         val boxSide = minOf(x1 - x0, y1 - y0).toFloat()
         if (bw < boxSide * 0.15f || bh < boxSide * 0.08f || n < bw * bh * 0.3f) return null
 
-        var best: Shape? = null; var bestScore = 0f
+        var best: Shape? = null; var bestScore = 0f; var secondScore = 0f
         for (shape in Shape.entries) {
             val cols = shape.pattern.maxOf { it.second } + 1
             val rows = shape.pattern.maxOf { it.first } + 1
@@ -183,8 +183,9 @@ object Detector {
                 score += if ((rr to cc) in shape.pattern) frac else 1f - frac
             }
             score /= rows * cols
-            if (score > bestScore) { bestScore = score; best = shape }
+            if (score > bestScore) { secondScore = bestScore; bestScore = score; best = shape }
+            else if (score > secondScore) secondScore = score
         }
-        return if (bestScore >= 0.7f) best else null
+        return if (bestScore >= 0.7f && bestScore - secondScore >= 0.05f) best else null
     }
 }

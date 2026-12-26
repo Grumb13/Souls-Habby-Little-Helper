@@ -106,6 +106,13 @@ class MainActivity : Activity() {
         out.putInt("tab", tab); out.putInt("eventTab", eventTab); out.putString(EXTRA_EVENT, openEvent?.id)
     }
 
+    private var intentNavigated = false
+    private val reconnectCheck = Runnable {
+        if (!isFinishing && !isDestroyed && serviceEnabled() && HelperService.connected) {
+            val at = scroll.scrollY; render(); scroll.post { scroll.scrollTo(0, at) }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
@@ -113,19 +120,24 @@ class MainActivity : Activity() {
 
     /** Boblen kan åbne appen direkte på et event. */
     private fun handleIntent(i: Intent?) {
-        Content.event(i?.getStringExtra(EXTRA_EVENT))?.let { tab = TAB_EVENTS; openEvent = it; eventTab = 0 }
+        Content.event(i?.getStringExtra(EXTRA_EVENT))?.let { tab = TAB_EVENTS; openEvent = it; eventTab = 0; intentNavigated = true }
     }
 
     override fun onResume() {
         super.onResume()
-        // Behold rulningen, når man kommer tilbage, fx fra testbænken nederst i Settings.
+        val restoreScroll = !intentNavigated
+        intentNavigated = false
         val y = scroll.scrollY
         render()
-        scroll.post { scroll.scrollTo(0, y) }
+        if (restoreScroll) scroll.post { scroll.scrollTo(0, y) }
+        body.removeCallbacks(reconnectCheck)
         // Lige efter appens start er tjenesten slået til, men ikke forbundet endnu.
-        if (serviceEnabled() && !HelperService.connected) body.postDelayed({
-            if (!isFinishing) { val at = scroll.scrollY; render(); scroll.post { scroll.scrollTo(0, at) } }
-        }, 1500)
+        if (serviceEnabled() && !HelperService.connected) body.postDelayed(reconnectCheck, 1500)
+    }
+
+    override fun onPause() {
+        body.removeCallbacks(reconnectCheck)
+        super.onPause()
     }
 
     private fun goBack() {
@@ -297,54 +309,12 @@ class MainActivity : Activity() {
     private fun toolsScreen() {
         h2("Tools", "The same tools and settings as in the bubble.")
         body.addView(Ui.caption(this, "Tools"))
-        val ev = Content.luckyPuzzle
-        val card = Ui.vertical(this).apply {
-            background = Ui.rounded(this@MainActivity, 0x127B5CFF, 16f, 0x808B5CFF.toInt())
-            setPadding(dp(12), dp(4), dp(12), dp(12))
-        }
-        // Hovedet folder indstillingerne ud/ind; "Start" står altid synligt under dem.
-        val ban = ev.banner
-        val th = Ui.horizontal(this).apply {
-            minimumHeight = dp(if (ban != null) 66 else 56)
-            setPadding(0, dp(6), dp(8), dp(6))
-            if (ban != null) background = Ui.bannerCard(this@MainActivity, ban, 0xFF1A1838.toInt(), 12f, Ui.withAlpha(ev.color, 0x40))
-        }
-        if (ban == null) th.addView(Ui.iconTile(this, ev.icon, ev.color, 32, 10f))
-        val col = Ui.vertical(this)
-        col.addView(Ui.text(this, ev.name, 14f, Ui.ON, Ui.BOLD))
-        val summary = Ui.text(this, "", 11.5f, Ui.MUTED).apply { setPadding(0, dp(2), 0, 0) }
-        fun summarize() {
-            summary.text = "Goal " + (if (prefs.luckyFull) "full board" else "80 %") +
-                " · " + (if (prefs.inBubble(ev.id)) "in bubble" else "not in bubble")
-        }
-        summarize()
-        col.addView(summary)
-        th.addView(col, Ui.lp(0, -2, 1f).apply { marginStart = dp(if (ban != null) 92 else 12) })
-        card.addView(th, Ui.lp().apply { if (ban != null) topMargin = dp(8) })
-        val settings = Ui.vertical(this)
-        settings.addView(Ui.row(this, "Goal per round", "80 % opens the round chest", Ui.segmented(this, listOf("80 %", "Full"), if (prefs.luckyFull) 1 else 0) { prefs.luckyFull = it == 1; summarize() }))
-        settings.addView(Ui.row(this, "Show in bubble", null, Ui.Switch(this, prefs.inBubble(ev.id)) { prefs.setInBubble(ev.id, it); summarize() }))
-        settings.addView(Ui.calibrationRow(this, prefs, ToolId.LUCKY))
-        card.addView(settings, Ui.lp())
-        Ui.collapsible(this, th, settings, prefs.toolOpen(ev.id), { prefs.setToolOpen(ev.id, it) }) { scroll.post { reveal(card) } }
-        card.addView(Ui.button(this, "Start in bubble") { startTool(ToolId.LUCKY) }, Ui.lp().apply { topMargin = dp(8) })
-        body.addView(card)
-
-        fun simpleTool(e: Event, sub: String, id: ToolId, vararg extra: View) = body.addView(Ui.group(this,
-            Ui.row(this, e.name, sub, Ui.button(this, "Start", small = true) { startTool(id) }),
-            *extra,
-            Ui.row(this, "Show in bubble", null, Ui.Switch(this, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) }),
-            Ui.calibrationRow(this, prefs, id)), Ui.lp().apply { topMargin = dp(8) })
-        simpleTool(Content.petMemory, "Remembers the cards. Start it before the round", ToolId.PETS)
-        simpleTool(Content.magicBingo, "Marks the best slot to open each turn", ToolId.BINGO, Ui.bingoGoalRow(this, prefs))
-        simpleTool(Content.mimicCapture, "Marks the best tile to bomb next", ToolId.MIMIC)
-        simpleTool(Content.sweetGift, "Marks which rewards to swap before you draw", ToolId.SWEET, Ui.sweetGoalRow(this, prefs))
-        simpleTool(Content.findAHero, "Follows the hero card. Needs screen recording while it runs", ToolId.HERO)
+        body.addView(Ui.toolList(this, prefs, inApp = true, onExpanded = { scroll.post { reveal(it) } }) { startTool(it) })
 
         // Værktøjerne har deres egen kontakt ovenfor.
         body.addView(Ui.caption(this, "Show in the bubble"))
         val rows = Content.events.filter { it.tool == null }.map { e ->
-            Ui.row(this, e.name, "Opens a small guide card over the game", Ui.Switch(this, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) })
+            Ui.eventRow(this, e, "Opens a small guide card over the game", Ui.Switch(this, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) })
         }
         body.addView(Ui.group(this, *rows.toTypedArray()))
     }
@@ -426,16 +396,7 @@ class MainActivity : Activity() {
         // Indbygget testbænk: én Test-knap for hvert værktøj i appens eget kort- og ikondesign.
         body.addView(Ui.caption(this, "Test tools"))
         val testRows = Content.events.filter { it.tool != null }.map { ev ->
-            Ui.horizontal(this).apply {
-                minimumHeight = dp(56); setPadding(0, dp(8), 0, dp(8))
-                addView(Ui.iconTile(this@MainActivity, ev.icon, ev.color, 32, 10f))
-                val col = Ui.vertical(this@MainActivity).apply {
-                    addView(Ui.text(this@MainActivity, ev.name, 13f, Ui.ON, Ui.BOLD))
-                    addView(Ui.text(this@MainActivity, ev.subtitle, 11f, Ui.MUTED).apply { setPadding(0, dp(2), 0, 0) })
-                }
-                addView(col, Ui.lp(0, -2, 1f).apply { marginStart = dp(12); marginEnd = dp(8) })
-                addView(Ui.button(this@MainActivity, "Test", "sec", small = true) { openTest(ev.tool!!) })
-            }
+            Ui.eventRow(this, ev, ev.subtitle, Ui.button(this, "Test", "sec", small = true) { openTest(ev.tool!!) })
         }
         body.addView(Ui.group(this, *testRows.toTypedArray()))
 

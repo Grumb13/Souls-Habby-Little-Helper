@@ -134,7 +134,7 @@ object Solver {
             if (t != null && flip.isFinite()) {
                 t.prepare(Board.core(mask))
                 val holdEv = t.w(Board.core(mask), current)
-                if (holdEv != null && flip < holdEv - TIE) return flipAll(mask)
+                if (holdEv != null && flip <= holdEv + TIE) return flipAll(mask)
             }
             return Suggestion.PutInHold(current)
         }

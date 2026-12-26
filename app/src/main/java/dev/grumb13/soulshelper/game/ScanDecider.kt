@@ -151,7 +151,7 @@ class ScanDecider(private val target: Int) {
             return Step.Keep(idleDelay(sug))
         }
         // Et forventet skridt vises straks — men aldrig Done, og aldrig når blok-boksen er ulæselig.
-        if (step != Transition.Kind.OTHER && sug != Suggestion.Done && res.current != null) {
+        if (step != Transition.Kind.OTHER && sug != Suggestion.Done) {
             pendingKey = null; changes = 0
             return show(res, sug, now, CONFIRM_MS)
         }

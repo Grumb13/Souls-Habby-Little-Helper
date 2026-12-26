@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import dev.grumb13.soulshelper.Event
@@ -39,7 +40,7 @@ import kotlin.math.sin
  *
  * - Spillet forbliver synligt bag en ultratynd lysbue med svævende ikon-orbs.
  * - Det valgte event i midten (0°) forstørres og åbner en svævende fokus-kapsel med direkte start.
- * - Træk lodret for at dreje hjulet med inerti og haptiske klik; tryk på et nabo-ikon for at
+ * - Træk lodret på hjulet (ikke resten af skærmen, så Androids egne bevægelser går fri) for at dreje hjulet med inerti og haptiske klik; tryk på et nabo-ikon for at
  *   dreje det ind i fokus; tryk på fokus-kapslen (eller midter-orben) for at starte.
  * - Båndet kører i ring: et ikon, der forlader den ene ende af buen, dukker straks op i den anden (men ses aldrig begge steder).
  * - Spejler automatisk til højre skærmkant og holder hele buen inde i sikker zone ved top/bund.
@@ -114,6 +115,8 @@ class OrbitWheelView(
     private var downY = 0f
     private var lastY = 0f
     private var dragging = false
+    private var moved = false       // et strøg er aldrig et tryk
+    private var onWheel = false     // fingeren blev sat på hjulet
     private var velocity: VelocityTracker? = null
 
     // Beregnede hit-områder (opdateres i onDraw / layout)
@@ -402,7 +405,7 @@ class OrbitWheelView(
         // Banner + baggrund, der fader ud mod den yderste ende: ingen kant, ingen skygge.
         drawFaded(c, capsuleBgs[idx], capsuleRect, alpha)
 
-        // Titel + undertekst over banneret (skygge giver kontrast); tæller vises, når der er flere events.
+        // Titel + undertekst over banneret (skygge giver kontrast).
         val pad = if (bannerW[idx] > 0f) minOf(bannerW[idx] * 0.5f, context.dp(72f)) else context.dp(16f)
         val textW = (maxW - pad - context.dp(16f)).coerceAtLeast(context.dp(40f))
         // Et langt navn skrives lidt mindre, før det klippes.
@@ -410,8 +413,7 @@ class OrbitWheelView(
         val full = textPaint.measureText(ev.name)
         if (full > textW) textPaint.textSize = context.dp(TITLE_DP) * (textW / full * 0.98f).coerceAtLeast(0.8f)   // 2 % luft: bredden følger ikke størrelsen helt præcist
         val title = ellipsize(ev.name, textPaint, textW)
-        val actionHint = if (ev.tool != null) "Tap to start" else "Open guide"
-        val sub = if (events.size > 1) "$actionHint · ${idx + 1}/${events.size}" else actionHint
+        val sub = if (ev.tool != null) "Tap to start" else "Open guide"
         val tx = if (onRight) capsuleRect.right - pad else capsuleRect.left + pad
         textPaint.textAlign = if (onRight) Paint.Align.RIGHT else Paint.Align.LEFT
         subPaint.textAlign = textPaint.textAlign
@@ -446,6 +448,13 @@ class OrbitWheelView(
         invalidate()
     }
 
+    /** Hjulets eget område: buens højde, og aldrig striben nederst, hvor man stryger op til hjem og appvisning. */
+    private fun inWheel(x: Float, y: Float): Boolean {
+        val home = rootWindowInsets?.getInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures())?.bottom ?: 0
+        return y < height - maxOf(home.toFloat(), context.dp(32f)) &&
+            abs(y - hubY) <= arcR + context.dp(30f) && side * (x - hubX) <= arcRx + pillW
+    }
+
     private fun snapTo(slot: Int) {
         spinAnim?.cancel()
         val dist = abs(slot - scroll)
@@ -464,7 +473,7 @@ class OrbitWheelView(
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 spinAnim?.cancel()
-                downX = e.x; downY = e.y; lastY = e.y; dragging = false
+                downX = e.x; downY = e.y; lastY = e.y; dragging = false; moved = false; onWheel = inWheel(e.x, e.y)
                 velocity?.recycle()
                 velocity = VelocityTracker.obtain().apply { addMovement(e) }
                 return true
@@ -473,9 +482,10 @@ class OrbitWheelView(
                 velocity?.addMovement(e)
                 val dy = e.y - lastY
                 lastY = e.y
-                if (!dragging && events.size > 1 && hypot(e.x - downX, e.y - downY) > touchSlop) {
-                    dragging = true
-                }
+                val fromX = abs(e.x - downX); val fromY = abs(e.y - downY)
+                if (hypot(fromX, fromY) > touchSlop) moved = true
+                // Et vandret strøg er Tilbage, ikke en drejning.
+                if (!dragging && onWheel && events.size > 1 && fromY > touchSlop && fromY > fromX * 0.6f) dragging = true
                 if (dragging) {
                     // Træk op = drej hjulet fremad (næste event glider op i fokus)
                     setScroll(scroll - dy / context.dp(SLOT_DP))
@@ -485,7 +495,8 @@ class OrbitWheelView(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (dragging) {
                     velocity?.computeCurrentVelocity(1000)
-                    val vy = velocity?.yVelocity ?: 0f
+                    // Android overtog strøget (CANCEL): intet kast
+                    val vy = if (e.actionMasked == MotionEvent.ACTION_UP) velocity?.yVelocity ?: 0f else 0f
                     velocity?.recycle(); velocity = null
                     // Let inerti baseret på fingerens fart, derefter snap til nærmeste event
                     val throwBy = (vy * 0.14f / context.dp(SLOT_DP)).coerceIn(-MAX_THROW, MAX_THROW)
@@ -493,7 +504,8 @@ class OrbitWheelView(
                     snapTo(projected.roundToInt())
                 } else {
                     velocity?.recycle(); velocity = null
-                    if (e.actionMasked == MotionEvent.ACTION_UP) handleTap(e.x, e.y)
+                    if (e.actionMasked == MotionEvent.ACTION_UP && !moved) handleTap(e.x, e.y)
+                    else snapTo(scroll.roundToInt())   // DOWN kan have stoppet hjulet mellem to pladser
                 }
                 return true
             }
@@ -520,8 +532,8 @@ class OrbitWheelView(
             val ev = events[eventAt(focusSlot)]
             close { onLaunch(ev) }; return
         }
-        // 4. Tryk på en orb (eller dens nabo-chip)
-        for (orb in hitOrbs) {
+        // 4. Tryk på en orb (eller dens nabo-chip) — bagfra, så fokus-orben (tegnet øverst) altid vinder.
+        for (orb in hitOrbs.asReversed()) {
             val onOrb = hypot(x - orb.x, y - orb.y) <= orb.r
             val onChip = orb.labelRect?.contains(x, y) == true
             if (onOrb || onChip) {

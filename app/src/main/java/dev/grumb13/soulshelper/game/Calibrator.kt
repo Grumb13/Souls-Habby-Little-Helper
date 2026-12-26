@@ -1,6 +1,7 @@
 package dev.grumb13.soulshelper.game
 
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Et skærmbillede som ARGB-pixels. Ren Kotlin, så det kan testes uden Android. */
 class Pixels(val width: Int, val height: Int, val argb: IntArray) {
@@ -73,11 +74,13 @@ object Calibrator {
         if (abs(px1 - py1) > px1 * 0.04f) return null
         val pitch = (px1 + py1) / 2f
         val grid = BoardGrid(xs.first() - pitch / 2f, ys.first() - pitch / 2f, pitch)
-        // Felternes midte må ikke være fuge-farve (ellers har vi ramt noget andet end et bræt).
+        // Felternes midte må næsten aldrig være fuge-farve (tillad op til 3 brune/gyldne præmie-midterpixels midt i runden).
+        var gapCenters = 0
         for (r in 0 until Board.N) for (c in 0 until Board.N) {
-            val x = grid.cx(c).toInt()
-            val y = grid.cy(r).toInt()
-            if (x !in 0 until w || y !in 0 until h || isGap(px[x, y])) return null
+            val x = grid.cx(c).roundToInt()
+            val y = grid.cy(r).roundToInt()
+            if (x !in 0 until w || y !in 0 until h) return null
+            if (isGap(px[x, y]) && ++gapCenters > 3) return null
         }
         return grid
     }
@@ -96,8 +99,8 @@ object Calibrator {
         val step = (g.pitch / 6f).coerceAtLeast(1f)
         val len = g.bottom - g.top
         for (k in 1 until Board.N) {
-            val gx = (g.x0 + (k - 0.5f) * g.pitch).toInt()
-            val gy = (g.y0 + (k - 0.5f) * g.pitch).toInt()
+            val gx = (g.x0 + (k - 0.5f) * g.pitch).roundToInt()
+            val gy = (g.y0 + (k - 0.5f) * g.pitch).roundToInt()
             // Gå langs fugen, men spring over krydsene, hvor felternes runde hjørner gør fugen bredere.
             var u = g.tileRadius
             while (u < len - g.tileRadius) {

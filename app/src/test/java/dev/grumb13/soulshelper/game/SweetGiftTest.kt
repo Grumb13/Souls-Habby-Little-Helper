@@ -192,4 +192,15 @@ class SweetGiftTest {
         assertEquals(0, t.update(b.copy(bar = SweetGift.BarState.LOCKED)))
         assertEquals("ny runde med samme akser", 2, t.update(b))
     }
+
+    @Test fun oneMisreadNumberChangesNothing() {
+        val b = SweetGift.Board(listOf(0, 0, 1, 2, 3, 4), listOf(0, 1, 2, 2, 3, 4), mask(3 to 1, 4 to 1), mask(0 to 0, 1 to 1, 2 to 2, 5 to 5))
+        val t = SweetGiftTracker()
+        repeat(3) { assertEquals(2, t.onReading(b.copy(swapsLeft = 2))) }
+        assertEquals("ét forkert tal", 2, t.onReading(b.copy(swapsLeft = 1)))
+        assertEquals("ulæseligt tal", 2, t.onReading(b))
+        assertEquals(2, t.onReading(b.copy(swapsLeft = 2)))
+        t.onReading(b.copy(swapsLeft = 1))
+        assertEquals("læst to gange", 1, t.onReading(b.copy(swapsLeft = 1)))
+    }
 }

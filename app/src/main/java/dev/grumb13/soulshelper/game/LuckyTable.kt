@@ -149,31 +149,34 @@ class LuckyTable private constructor(
         fun flipCost(count: Int) = if (count >= FLIP_FROM) FLIP_COST * (Board.CELLS - count) else Float.POSITIVE_INFINITY
 
         fun read(input: InputStream): LuckyTable {
-            DataInputStream(InflaterInputStream(input, java.util.zip.Inflater(), 1 shl 16).buffered(1 shl 16)).use { d ->
-                require(d.readInt() == MAGIC) { "not a Lucky Puzzle table" }
-                val target = d.readInt()
-                val n = d.readInt()
-                val scale = d.readInt().toFloat()
-                val line = d.readInt() / scale
-                val tile = d.readInt() / scale
-                val dot = d.readInt() / scale
-                val stored = d.readInt()
-                val masks = IntArray(n)
-                var prev = 0
-                for (k in 0 until n) {
-                    var v = 0; var shift = 0
-                    while (true) {
-                        val b = d.readUnsignedByte()
-                        v = v or ((b and 0x7f) shl shift)
-                        if (b < 0x80) break
-                        shift += 7
+            val inf = java.util.zip.Inflater()
+            try {
+                DataInputStream(InflaterInputStream(input, inf, 1 shl 16).buffered(1 shl 16)).use { d ->
+                    require(d.readInt() == MAGIC) { "not a Lucky Puzzle table" }
+                    val target = d.readInt()
+                    val n = d.readInt()
+                    val scale = d.readInt().toFloat()
+                    val line = d.readInt() / scale
+                    val tile = d.readInt() / scale
+                    val dot = d.readInt() / scale
+                    val stored = d.readInt()
+                    val masks = IntArray(n)
+                    var prev = 0
+                    for (k in 0 until n) {
+                        var v = 0; var shift = 0
+                        while (true) {
+                            val b = d.readUnsignedByte()
+                            v = v or ((b and 0x7f) shl shift)
+                            if (b < 0x80) break
+                            shift += 7
+                        }
+                        prev += v; masks[k] = prev
                     }
-                    prev += v; masks[k] = prev
+                    val values = CharArray(n * 5)
+                    for (k in values.indices) values[k] = d.readChar()
+                    return LuckyTable(target, stored, masks, values, scale, line, tile, dot)
                 }
-                val values = CharArray(n * 5)
-                for (k in values.indices) values[k] = d.readChar()
-                return LuckyTable(target, stored, masks, values, scale, line, tile, dot)
-            }
+            } finally { inf.end() }
         }
 
         /** Filnavnet i appens assets for et mål. */

@@ -265,6 +265,58 @@ object Ui {
         control?.let { addView(it) }
     }
 
+    /** Række for et event med dets banner bag teksten (eller ikon, når appen er bygget uden bannere). */
+    fun eventRow(ctx: Context, e: Event, sub: String, control: View? = null): LinearLayout = row(ctx, e.name, sub, control).apply {
+        val ban = e.banner
+        if (ban == null) {
+            minimumHeight = ctx.dp(56)
+            addView(iconTile(ctx, e.icon, e.color, 32, 10f), 0)
+        } else {
+            minimumHeight = ctx.dp(62)
+            setPadding(0, ctx.dp(6), ctx.dp(8), ctx.dp(6))
+            background = bannerCard(ctx, ban, 0xFF1A1838.toInt(), 12f, withAlpha(e.color, 0x40), fadeStart = 0.25f, fadeEnd = 0.70f)
+            layoutParams = lp().apply { topMargin = ctx.dp(6); bottomMargin = ctx.dp(6) }
+        }
+        val col = getChildAt(if (ban == null) 1 else 0) as LinearLayout
+        (col.getChildAt(0) as TextView).typeface = BOLD
+        (col.layoutParams as LinearLayout.LayoutParams).apply { marginStart = ctx.dp(if (ban != null) 84 else 12); marginEnd = ctx.dp(8) }
+    }
+
+    /**
+     * Alle værktøjer i én ens liste, i appen og i boblens ark. Et tryk på en række folder dens
+     * indstillinger ud; "Start" virker også, når den er foldet ind.
+     */
+    fun toolList(ctx: Context, prefs: Prefs, inApp: Boolean, onExpanded: ((View) -> Unit)? = null, onStart: (ToolId) -> Unit): View =
+        group(ctx, *Content.events.filter { it.tool != null }.map { e ->
+            val id = e.tool!!
+            val sub = when (id) {
+                ToolId.LUCKY -> "Shows where each block goes"
+                ToolId.PETS -> "Start it before the round begins"
+                ToolId.BINGO -> "Marks the best slot to open"
+                ToolId.MIMIC -> "Marks the best tile to bomb"
+                ToolId.SWEET -> "Shows what to swap before you draw"
+                ToolId.HERO -> "Follows the card. Needs screen recording"
+            }
+            val head = eventRow(ctx, e, sub, button(ctx, "Start", small = true) { onStart(id) })
+            val box = vertical(ctx)
+            when (id) {
+                ToolId.LUCKY -> box.addView(luckyGoalRow(ctx, prefs))
+                ToolId.BINGO -> box.addView(bingoGoalRow(ctx, prefs))
+                ToolId.SWEET -> box.addView(sweetGoalRow(ctx, prefs))
+                else -> Unit
+            }
+            if (inApp) box.addView(row(ctx, "Show in bubble", null, Switch(ctx, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) }))
+            box.addView(calibrationRow(ctx, prefs, id))
+            val item = vertical(ctx).apply { addView(head); addView(box, lp()) }
+            collapsible(ctx, head, box, prefs.toolOpen(e.id), { prefs.setToolOpen(e.id, it) }) { onExpanded?.invoke(item) }
+            item
+        }.toTypedArray())
+
+    /** Målet i Lucky Puzzle, ens i appen og boblen. */
+    fun luckyGoalRow(ctx: Context, prefs: Prefs): View =
+        row(ctx, "Goal per round", "80 % opens the round chest",
+            segmented(ctx, listOf("80 %", "Full"), if (prefs.luckyFull) 1 else 0) { prefs.luckyFull = it == 1 })
+
     /** Værktøjets gemte kalibrering, med en knap der sletter den, så der måles forfra ved næste start. */
     fun calibrationRow(ctx: Context, prefs: Prefs, id: ToolId): View {
         // Find a Hero måler bordet i hver runde under optagelsen, så der er intet at gemme.

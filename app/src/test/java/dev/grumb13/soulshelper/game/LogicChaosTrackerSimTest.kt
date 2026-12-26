@@ -297,12 +297,29 @@ class LogicChaosTrackerSimTest {
                 else -> sureWrong++
             }
 
-            // Verificér at PICK_IDLE_MS resetter rent når spilleren forlader skærmen
-            val afterIdle = tracker.onQuiet(now + 65_000L)
-            assertEquals("HeroTracker skal resette efter PICK_IDLE_MS", HeroTracker.Phase.SEEK, afterIdle.phase)
+            // Venter spilleren med at vælge, skal svaret blive stående.
+            assertEquals("svaret skal huskes, mens spilleren venter", st, tracker.onQuiet(now + 170_000L))
         }
 
         return HeroSimStats(label, rounds, sureRight, sureWrong, unsure, stuckOrLost)
+    }
+
+    /** Kortene ligger stille længe før første bytte og længe efter det sidste: helten må ikke glemmes. */
+    @Test fun heroIsRememberedWhileThePlayerWaits() {
+        val back = FloatArray(6) { 0.44f }
+        val tracker = HeroTracker()
+        var now = 1000L
+        tracker.startSynthetic(3, 2, 1, back, now)
+        fun still(ms: Long) { val end = now + ms; while (now < end) { now += 33; tracker.stepLevels(back.copyOf(), now) } }
+        still(60_000)
+        assertEquals(HeroTracker.Phase.SHUFFLE, tracker.state.phase)
+        for (f in 1..8) {
+            now += 33
+            val lift = (sin(f / 8.0 * PI) * 0.85).toFloat()
+            tracker.stepLevels(FloatArray(6) { if (it == 1 || it == 4) back[it] + lift * (1f - back[it]) else back[it] }, now)
+        }
+        still(120_000)
+        assertEquals(HeroTracker.State(HeroTracker.Phase.PICK, 4, 1, true), tracker.state)
     }
 
     @Test fun chaosFindAHeroShufflesAndFps() {
