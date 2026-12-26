@@ -11,6 +11,8 @@ It floats as a small bubble over the game and highlights optimal moves — **it 
 
 All 6 tools run on your phone. Their logic was tested in **70,000+ simulated rounds**. Unless noted, the numbers below come from calculations and simulations, not from play in the real game, and assume the game's random choices are uniform.
 
+> **Not everything has been tried live yet.** I can only test a tool in the real game while its event is running, and some of them haven't been live since I built the tool. Those were built and tested with recordings, screenshots and simulations instead. If a hint looks wrong, trust the game and please [open an issue](../../issues), preferably with a screenshot.
+
 | Tool | Goal | How it decides | Calculated / simulated result |
 |---|---|---|---|
 | **Lucky Puzzle** | Reach **80 %** (or **100 %**) in the fewest moves | Exact optimal value table (`lucky20.bin` / `lucky25.bin`) + live endgame solver, incl. Hold & Flip All | **5.50** moves avg to 80 % (**50 %** in ≤ 5 moves, **98 %** in ≤ 6) · **7.56** cost to 100 % |
