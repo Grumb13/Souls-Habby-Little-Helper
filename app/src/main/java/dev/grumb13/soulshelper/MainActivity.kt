@@ -260,6 +260,8 @@ class MainActivity : Activity() {
         }
 
         val t = ev.tabs[eventTab.coerceIn(0, ev.tabs.size - 1)]
+        t.preview?.let { body.addView(HelperPreview(this, it), Ui.lp(-1, dp(240)).apply { bottomMargin = dp(8) }) }
+        if (t.preview == ToolId.BINGO) body.addView(Ui.group(this, Ui.bingoGoalRow(this, prefs)), Ui.lp().apply { bottomMargin = dp(8) })
         t.sections.forEach { body.addView(Ui.section(this, it)) }
         if (t.showShapes) shapes()
 
@@ -334,7 +336,7 @@ class MainActivity : Activity() {
             Ui.row(this, "Show in bubble", null, Ui.Switch(this, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) }),
             Ui.calibrationRow(this, prefs, id)), Ui.lp().apply { topMargin = dp(8) })
         simpleTool(Content.petMemory, "Remembers the cards. Start it before the round", ToolId.PETS)
-        simpleTool(Content.magicBingo, "Marks the best slot to open each turn", ToolId.BINGO)
+        simpleTool(Content.magicBingo, "Marks the best slot to open each turn", ToolId.BINGO, Ui.bingoGoalRow(this, prefs))
         simpleTool(Content.mimicCapture, "Marks the best tile to bomb next", ToolId.MIMIC)
         simpleTool(Content.sweetGift, "Marks which rewards to swap before you draw", ToolId.SWEET, Ui.sweetGoalRow(this, prefs))
         simpleTool(Content.findAHero, "Follows the hero card. Needs screen recording while it runs", ToolId.HERO)

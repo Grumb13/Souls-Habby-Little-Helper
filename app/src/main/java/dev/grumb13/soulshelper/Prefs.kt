@@ -12,6 +12,7 @@ class Prefs(ctx: Context) {
     var onlySouls by flag("only_souls", true)
     var luckyFull by flag("lucky_full", false)          // false = mål 80 %, true = hele brættet
     var sweetGold by flag("sweet_gold", false)          // Sweet Gift: false = Golden Gate først, true = guldfelterne
+    var bingoFour by flag("bingo_four", false)          // Magic Bingo: false = flest bingoer, true = størst chance for fire
     var hintBottom by flag("hint_bottom", false)
     var bubbleSize by int("bubble_size", 1)              // 0 = S, 1 = M, 2 = L
     var idleAlpha by int("idle_alpha", 90)               // procent

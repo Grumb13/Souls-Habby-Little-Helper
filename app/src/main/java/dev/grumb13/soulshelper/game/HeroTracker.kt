@@ -51,6 +51,27 @@ class HeroTracker {
         return state
     }
 
+    /** Test-hjælper uden pixel-rendering: starter en runde direkte i SHUFFLE med kendte bagsideniveauer. */
+    internal fun startSynthetic(cols: Int, rows: Int, hero: Int, backLevels: FloatArray, now: Long): State {
+        val sz = cols * rows
+        require(backLevels.size == sz && hero in 0 until sz)
+        table = HeroTable(List(sz) { (it % cols) * 100f }, List(sz) { (it / cols) * 100f }, 40f, 50f)
+        back = backLevels.copyOf()
+        state = State(Phase.LOOK, hero)
+        begin(now)
+        lastAt = now
+        return state
+    }
+
+    /** Test-hjælper uden pixel-rendering: fodrer lysniveauer pr. plads direkte ind i follow(). */
+    internal fun stepLevels(levels: FloatArray, now: Long): State {
+        if (state.phase == Phase.SHUFFLE || state.phase == Phase.PICK) {
+            follow(empty(levels), now)
+        }
+        lastAt = now
+        return state
+    }
+
     /** Der kom intet nyt billede: så står skærmen stille. Håndhæver også timeouts så MediaProjection aldrig hænger. */
     fun onQuiet(now: Long): State {
         when (state.phase) {
@@ -191,6 +212,7 @@ class HeroTracker {
         private const val DIP_RATIO = 0.45f
         private const val REBOUND = 0.04f
         private const val FIND_MS = 100L
+        // Må ikke hæves: 80 ms gav forkerte svar med sure=true på en rigtig optagelse med tabte billeder, 65 ms gav ingen.
         private const val GAP_MS = 65L
         private const val PAUSE_MS = 150L
         private const val BACK_MS = 60L

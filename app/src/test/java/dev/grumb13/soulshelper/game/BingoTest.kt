@@ -69,6 +69,32 @@ class BingoTest {
         assertEquals(Bingo.FIRST.toDouble(), sum / 24, 2e-3)
     }
 
+    /**
+     * Tallene, appen viser for de to mål (Ui.bingoGoalRow og Content). De er regnet præcist ud over alle plader;
+     * her spilles med [Bingo.advise] selv for at se, at de passer.
+     */
+    @Category(Slow::class) @Test fun goalOdds() {
+        for ((goal, three, four, mean) in listOf(
+            Odds(Bingo.Goal.MOST_BINGOS, 0.9667, 0.2585, 3.2252), Odds(Bingo.Goal.CHEST_4, 0.9472, 0.2624, 3.2095))) {
+            val rnd = Random(11); val n = 800; var a3 = 0; var a4 = 0; var sum = 0
+            repeat(n) {
+                var m = 0
+                while (Integer.bitCount(m) < Bingo.OPENED) {
+                    m = m or (1 shl Bingo.advise(m, goal)!!.cell)
+                    var c: Int
+                    do c = rnd.nextInt(25) while (m shr c and 1 == 1)
+                    m = m or (1 shl c)
+                }
+                val b = minOf(Bingo.bingos(m), Bingo.TOP); sum += b; if (b >= 3) a3++; if (b >= 4) a4++
+            }
+            println("bingo: $goal 3+ ${a3 * 100.0 / n} % · 4 ${a4 * 100.0 / n} % · snit ${sum.toDouble() / n}")
+            // Omkring fire standardafvigelser.
+            assertEquals(three, a3.toDouble() / n, 0.032); assertEquals(four, a4.toDouble() / n, 0.062); assertEquals(mean, sum.toDouble() / n, 0.075)
+        }
+    }
+
+    private data class Odds(val goal: Bingo.Goal, val three: Double, val four: Double, val mean: Double)
+
     // ------------------------------------------------------------------ rigtige skærmbilleder (kun i den private kopi)
 
     private fun image(name: String): BufferedImage {

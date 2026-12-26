@@ -306,6 +306,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             "hint_bottom" -> placeHint()
             // Mål skiftet (80 %/fuld) mens værktøjet kører: regn om med det samme.
             "lucky_full" -> if (tool != null && grid != null) scheduleScan(0, reset = true)
+            "bingo_four" -> if (bingo != null) { bingoAsked = -1; bingoAdvice = null; bingoShown = null; if (bingoAt != null && !busy) bingoNext(session, PET_MS) }
             "sweet_gold" -> if (sweet != null) sweetBase?.let { sweetSolve(it); sweetShown = null; sweetLast = null; if (sweetAt != null && !busy) sweetNext(session, PET_MS) }
         }
     }
@@ -634,7 +635,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             }
             body.addView(Ui.group(this,
                 simpleTool(Content.petMemory, "Start it before the round begins", ToolId.PETS),
-                simpleTool(Content.magicBingo, "Open the bingo board first", ToolId.BINGO),
+                simpleTool(Content.magicBingo, "Open the bingo board first", ToolId.BINGO, Ui.bingoGoalRow(this, prefs)),
                 simpleTool(Content.mimicCapture, "Press Capture Start in the game first", ToolId.MIMIC),
                 simpleTool(Content.sweetGift, "Open the board before you draw", ToolId.SWEET, Ui.sweetGoalRow(this, prefs)),
                 simpleTool(Content.findAHero, "Asks for screen recording each time", ToolId.HERO)), Ui.lp().apply { topMargin = dp(8) })
@@ -1129,12 +1130,13 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     /** Regner på [solver]: med to åbne felter tager det mærkbar tid på en telefon og må ikke blokere skærmbilleder. */
     private fun bingoAdvise(s: Int, tr: BingoTracker, open: Int, ox: Int, oy: Int) {
         bingoAsked = open; bingoAdvice = null; bingoFailed = false
+        val four = prefs.bingoFour
         runOnSolver {
             val t0 = SystemClock.uptimeMillis()
-            val a = try { Bingo.advise(open) { s != session || bingoAsked != open } } catch (e: OutOfMemoryError) { Log.w(TAG, "bingo: out of memory", e); null }
-            Log.i(TAG, "bingo: open=${Integer.toBinaryString(open)} advice=$a in ${SystemClock.uptimeMillis() - t0} ms")
+            val a = try { Bingo.advise(open, if (four) Bingo.Goal.CHEST_4 else Bingo.Goal.MOST_BINGOS) { s != session || bingoAsked != open || four != prefs.bingoFour } } catch (e: OutOfMemoryError) { Log.w(TAG, "bingo: out of memory", e); null }
+            Log.i(TAG, "bingo: open=${Integer.toBinaryString(open)} four=$four advice=$a in ${SystemClock.uptimeMillis() - t0} ms")
             main.post {
-                if (s != session || bingo !== tr || bingoAsked != open) return@post
+                if (s != session || bingo !== tr || bingoAsked != open || four != prefs.bingoFour) return@post
                 // Samme plade ville løbe tør igen: vent på, at den ændrer sig.
                 bingoAdvice = a; bingoFailed = a == null
                 bingoAt?.let { showBingo(tr.state, it.grid, ox, oy) }
@@ -1165,7 +1167,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             BingoTracker.Phase.PLAY ->
                 if (a == null && bingoFailed) showHint("err", label, "Not enough memory for this turn", "Open any slot. The helper continues after it")
                 else if (a == null) showHint("spin", label, "Working out the best slot", null)
-                else showHint("ok", label, "Open the marked slot", "$have now · ≈${"%.1f".format(a.expected)} at the end on average")
+                else showHint("ok", label, "Open the marked slot", "$have now · " + if (prefs.bingoFour) "${Math.round(a.expected * 100).coerceAtMost(100)} % chance of four" else "≈${"%.1f".format(a.expected)} at the end on average")
         }
     }
 

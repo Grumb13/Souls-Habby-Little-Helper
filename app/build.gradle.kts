@@ -58,6 +58,8 @@ val fullTests = providers.gradleProperty("full").isPresent
 tasks.withType<Test>().configureEach {
     timeout.set(Duration.ofMinutes(if (fullTests) 45 else 4))
     useJUnit { if (!fullTests) excludeCategories("dev.grumb13.soulshelper.Slow") }
+    // Flere runder i simulationerne (Logic*SimTest): -Pfull -Dsim.scale=5
+    providers.systemProperty("sim.scale").orNull?.let { systemProperty("sim.scale", it) }
 }
 
 dependencies {

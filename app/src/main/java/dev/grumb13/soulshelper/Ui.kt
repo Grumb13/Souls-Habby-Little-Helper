@@ -287,6 +287,11 @@ object Ui {
         row(ctx, "Goal", "The Golden Board always goes for gold tiles",
             segmented(ctx, listOf("Gate", "Gold"), if (prefs.sweetGold) 1 else 0) { prefs.sweetGold = it == 1 })
 
+    /** Målet i Magic Bingo, ens i appen og boblen. Tallene er regnet ud i BingoTest.goalOdds. */
+    fun bingoGoalRow(ctx: Context, prefs: Prefs): View =
+        row(ctx, "Goal", "Most: 96.7 % get 3 or more, 25.9 % get 4\nFour: 94.7 % get 3 or more, 26.2 % get 4",
+            segmented(ctx, listOf("Most", "Four"), if (prefs.bingoFour) 1 else 0) { prefs.bingoFour = it == 1 })
+
     /** Boblens synlighed i hvile, ens i appen og boblen. */
     fun opacityRow(ctx: Context, prefs: Prefs): View = row(ctx, "Idle opacity", null, SeekBar(ctx).apply {
         max = 70; progress = prefs.idleAlpha - 30

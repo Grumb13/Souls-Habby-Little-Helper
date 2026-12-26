@@ -149,6 +149,9 @@ class MarkView(ctx: Context) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val loc = IntArray(2)
 
+    /** Eksemplet i appen: koordinaterne er viewets egne, ikke skærmens. */
+    var local = false
+
     private var petGrid: PetGrid? = null
     private var pets: PetMemory.State? = null
 
@@ -301,7 +304,7 @@ class MarkView(ctx: Context) : View(ctx) {
         val hr = hero
         val sg = sweetGrid
         if (hr == null && g == null && pg == null && bg == null && mg == null && ts == null && sg == null) return
-        getLocationOnScreen(loc)
+        if (!local) getLocationOnScreen(loc)
         c.save()
         c.translate(ox - loc[0], oy - loc[1])
         if (hr != null) drawHero(c, hr) else if (ts != null) drawTiles(c, ts) else if (sg != null) drawSweet(c, sg) else if (mg != null) drawMimic(c, mg) else if (bg != null) drawBingo(c, bg) else if (pg != null) drawPets(c, pg) else if (g == null) Unit else if (calibrating) drawCalibration(c, g) else drawSuggestion(c, g)
