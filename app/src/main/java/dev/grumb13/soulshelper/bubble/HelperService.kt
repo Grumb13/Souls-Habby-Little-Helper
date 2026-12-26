@@ -177,7 +177,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         asleep = isAsleep()
         addOverlays()
         if (!screenRegistered) {
-            registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) })
+            val f = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) }
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, f, Context.RECEIVER_NOT_EXPORTED)
+            else registerReceiver(screenReceiver, f)
             screenRegistered = true
         }
         refreshVisibility()
@@ -1366,9 +1368,20 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private fun startHero() {
         if (!HeroCapture.running) {
             // Ja-vinduet lægger sig over spillet; værktøjet startes igen fra [heroAllowed].
+            val s0 = session
             tool = null; letSleep(); setMode(BubbleView.Mode.IDLE); hideHint(); heroAsk = true
-            runCatching { startActivity(Intent(this, HeroConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            main.removeCallbacksAndMessages(HERO_GUARD)
+            val ok = runCatching { startActivity(Intent(this, HeroConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 .onFailure { Log.w(TAG, "hero: consent", it); heroAsk = false; heroTrouble("Couldn't ask for screen recording", null) }
+                .isSuccess
+            // Xiaomi/MIUI og ColorOS kan blokere startActivity lydløst fra baggrunden: giv klar besked efter 4 s,
+            // hvis HeroConsentActivity.onCreate() aldrig nåede at åbne (annulleres straks i heroConsentOpened()).
+            if (ok) main.postAtTime({
+                if (s0 == session && heroAsk && !HeroCapture.running && tool == null) {
+                    heroAsk = false
+                    heroTrouble("Permission popup was blocked", "Allow 'Display pop-up windows in background' in phone settings")
+                }
+            }, HERO_GUARD, SystemClock.uptimeMillis() + 4_000L)
             return
         }
         val s = session
@@ -1677,8 +1690,12 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 if (tok != capToken || s != session) return
                 val r = Rect().also { rr -> if (win != null) runCatching { win.getBoundsInScreen(rr) } }
                 val hard = Bitmap.wrapHardwareBuffer(hw, shot.colorSpace)
-                val bmp = try { hard?.copy(Bitmap.Config.ARGB_8888, false) } finally { hard?.recycle() }
-                if (bmp == null) { Log.w(TAG, "screenshot: no bitmap"); main.post { fail(-1) }; return }
+                val raw = try { hard?.copy(Bitmap.Config.ARGB_8888, false) } finally { hard?.recycle() }
+                if (raw == null) { Log.w(TAG, "screenshot: no bitmap"); main.post { fail(-1) }; return }
+                // Hvis spillet renderes i skaleret opløsning (fx Samsung Game Booster / compat-mode), skalér til skærmkoordinater.
+                val bmp = if (win != null && r.width() > 0 && r.height() > 0 && (raw.width != r.width() || raw.height != r.height())) {
+                    try { Bitmap.createScaledBitmap(raw, r.width(), r.height(), false) } finally { raw.recycle() }
+                } else raw
                 val px = try {
                     val arr = IntArray(bmp.width * bmp.height)
                     bmp.getPixels(arr, 0, bmp.width, 0, 0, bmp.width, bmp.height)
@@ -1807,6 +1824,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
         /** Kører tjenesten faktisk? Android kan vise den som slået til, selv om den er død. */
         val connected get() = instance != null
+
+        /** HeroConsentActivity åbnede faktisk (ikke blokeret af MIUI/ColorOS): annullér 4 s timeout. */
+        fun heroConsentOpened() { instance?.main?.removeCallbacksAndMessages(HERO_GUARD) }
 
         /** Optagelsen kører. Er spillet ikke fremme igen inden længe, stoppes den. */
         fun heroAllowed() {

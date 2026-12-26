@@ -88,10 +88,12 @@ class MainActivity : Activity() {
         }
         root.addView(nav, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
 
-        // Kant-til-kant: læg statuslinje og navigationslinje som luft.
+        // Kant-til-kant på alle Android 11–17-enheder: læg statuslinje og 3-knaps/gestus-navigationslinje som luft.
+        @Suppress("DEPRECATION") window.setDecorFitsSystemWindows(false)
         root.setOnApplyWindowInsetsListener { _, ins ->
             val bars = ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
             column.setPadding(bars.left, bars.top, bars.right, 0)
+            body.setPadding(dp(14), dp(4), dp(14), bars.bottom + dp(110))
             (nav.layoutParams as FrameLayout.LayoutParams).bottomMargin = bars.bottom + dp(14)
             nav.requestLayout()
             ins

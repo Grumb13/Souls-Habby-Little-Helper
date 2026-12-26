@@ -16,8 +16,8 @@ android {
         applicationId = "dev.grumb13.soulshelper"
         minSdk = 30   // takeScreenshot, WindowMetrics og WindowInsets.Type kræver Android 11
         targetSdk = 37
-        versionCode = 25
-        versionName = "0.7.1"
+        versionCode = 26
+        versionName = "0.7.2"
     }
 
     // Debug: fast lokal nøgle (ikke i git), så debug-builds kan installeres oven på hinanden.

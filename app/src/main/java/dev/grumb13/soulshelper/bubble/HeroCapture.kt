@@ -32,6 +32,7 @@ import dev.grumb13.soulshelper.game.Pixels
 class HeroConsentActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        HelperService.heroConsentOpened()
         if (b != null) return                 // vinduet er allerede vist
         val m = getSystemService(MediaProjectionManager::class.java)
         // Hele skærmen: så passer billedets mål altid med overlayets.
@@ -41,12 +42,21 @@ class HeroConsentActivity : Activity() {
 
     @Deprecated("Activity uden AndroidX")
     override fun onActivityResult(req: Int, code: Int, data: Intent?) {
-        // Appen er i forgrunden her, så startService er nok. startForegroundService ville vælte appen,
-        // hvis Android bagefter siger nej til startForeground.
-        if (code != RESULT_OK || data == null) HelperService.heroRefused("Screen recording not allowed", "The helper needs it to follow the cards")
-        else runCatching { startService(Intent(this, HeroCapture::class.java).putExtra("code", code).putExtra("data", data)) }
-            .onFailure { Log.w("SoulsHelper", "hero: start", it); HelperService.heroRefused("Couldn't start screen recording", null) }
-        finish()
+        if (code != RESULT_OK || data == null) {
+            HelperService.heroRefused("Screen recording not allowed", "The helper needs it to follow the cards")
+            finish()
+            return
+        }
+        // Appen er i forgrunden her, så startService er nok, og et nej til startForeground giver kun en besked.
+        // Vinduet lukkes lidt efter, så appen stadig er i forgrunden, når tjenesten starter.
+        val started = runCatching {
+            startService(Intent(this, HeroCapture::class.java).putExtra("code", code).putExtra("data", data))
+        }.onFailure {
+            Log.w("SoulsHelper", "hero: start", it)
+            HelperService.heroRefused("Couldn't start screen recording", null)
+        }.isSuccess
+        if (started) Handler(Looper.getMainLooper()).postDelayed({ if (!isFinishing && !isDestroyed) finish() }, 150)
+        else finish()
     }
 }
 
@@ -85,7 +95,8 @@ class HeroCapture : Service() {
         val mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data) ?: error("no projection")
         projection = mp
         val b = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-        val h = Math.round(WIDTH.toFloat() * b.height() / b.width())
+        // Lige højde undgår stride-/buffer-fejl på enkelte Mali/PowerVR GPU'er.
+        val h = ((Math.round(WIDTH.toFloat() * b.height() / b.width()) + 1) and 1.inv()).coerceAtLeast(2)
         val th = HandlerThread("hero", android.os.Process.THREAD_PRIORITY_DISPLAY).also { it.start() }
         thread = th
         val w = Handler(th.looper)

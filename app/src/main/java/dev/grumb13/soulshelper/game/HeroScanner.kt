@@ -60,6 +60,7 @@ object HeroScanner {
             if (scratch.stack.size < size) scratch.stack = IntArray(size)
             scratch.stack
         } else IntArray(size)
+        val effW = minOf(w.toFloat(), h * 9f / 16f)
         for (start in 0 until size) {
             if (seen[start]) continue
             val box = Box(bw, bh, 0, 0); var n = 0
@@ -73,7 +74,7 @@ object HeroScanner {
                 if (y > 0 && !seen[i - bw]) { seen[i - bw] = true; stack[n++] = i - bw }
                 if (y < bh - 1 && !seen[i + bw]) { seen[i + bw] = true; stack[n++] = i + bw }
             }
-            if (box.w in (w * 0.14f).toInt()..(w * 0.30f).toInt() && box.h * 100 in box.w * 112..box.w * 155) boxes += box
+            if (box.w in (effW * 0.14f).toInt()..(effW * 0.30f).toInt() && box.h * 100 in box.w * 112..box.w * 155) boxes += box
         }
         // Kortets inderramme kan ligne et kort for sig.
         boxes.removeAll { a -> boxes.any { it !== a && a.x > it.l && a.x < it.r && a.y > it.t && a.y < it.b && a.w * a.h < it.w * it.h } }
@@ -81,7 +82,7 @@ object HeroScanner {
         val cw = boxes.map { it.w }.sorted()[(boxes.size - 1) / 2].toFloat()
         val ch = boxes.map { it.h }.sorted()[(boxes.size - 1) / 2].toFloat()
         // Den gule kant gør ét kort lidt større end de andre. Resten (fx nedtællingens tal) er ikke kort.
-        val t = grid(px, boxes.filter { abs(it.w - cw) <= cw * 0.2f && abs(it.h - ch) <= ch * 0.2f }.map { it.x + x0 to it.y + y0 }, cw, ch, w) ?: return null
+        val t = grid(px, boxes.filter { abs(it.w - cw) <= cw * 0.2f && abs(it.h - ch) <= ch * 0.2f }.map { it.x + x0 to it.y + y0 }, cw, ch, w, effW) ?: return null
         if (!clearBelow(px, t)) return null
         val gold = List(t.size) { goldEdge(px, t, it) }
         val best = gold.indices.maxByOrNull { gold[it] }!!
@@ -93,7 +94,7 @@ object HeroScanner {
      * Ordner kortene i 1×3, 2×2 eller 2×3 ud fra den nederste række. Nedtællingen farver bordet foroven,
      * så øverste række kan ikke altid ses, men den ligger altid lige over den nederste.
      */
-    private fun grid(px: Pixels, at: List<Pair<Float, Float>>, cw: Float, ch: Float, w: Int): HeroTable? {
+    private fun grid(px: Pixels, at: List<Pair<Float, Float>>, cw: Float, ch: Float, w: Int, effW: Float): HeroTable? {
         val low = at.maxOfOrNull { it.second } ?: return null
         val row = at.filter { low - it.second < ch * 0.12f }.sortedBy { it.first }
         val x = row.map { it.first }; val y = row.map { it.second }.average().toFloat()
@@ -104,7 +105,7 @@ object HeroScanner {
         val up = at.filter { it.second < low - ch * 0.5f }
         val upRow = up.filter { abs(y - it.second - ch * ROW) <= ch * 0.12f }
         // Tre kort alene: kræv at øverste række faktisk mangler (så smalle 21:9/22:9-telefoner ikke klipper 2×3 til 1×3).
-        if (x.size == 3 && upRow.isEmpty() && (cw > w * 0.21f || clearRow(px, x, y - ch * 0.78f, cw))) return HeroTable(x, List(3) { y }, cw, ch)
+        if (x.size == 3 && upRow.isEmpty() && (cw > effW * 0.21f || clearRow(px, x, y - ch * 0.78f, cw))) return HeroTable(x, List(3) { y }, cw, ch)
         val y2 = if (upRow.isEmpty()) y - ch * ROW else upRow.map { it.second }.average().toFloat()
         if (abs(y - y2 - ch * ROW) > ch * 0.12f) return null
         return HeroTable(x + x, List(x.size) { y2 } + List(x.size) { y }, cw, ch)

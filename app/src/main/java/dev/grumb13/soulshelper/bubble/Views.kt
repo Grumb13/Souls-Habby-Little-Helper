@@ -70,6 +70,12 @@ class BubbleView(ctx: Context) : View(ctx) {
         setMeasuredDimension(s, s)
     }
 
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        // Undgå at Androids kant-tilbage-gestus fanger fingeren, når brugeren trækker i boblen.
+        if (width > 0 && height > 0) systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, width, height))
+    }
+
     private fun syncAnim() {
         val need = mode == Mode.BUSY || mode == Mode.ACTIVE
         if (need && anim == null) {
