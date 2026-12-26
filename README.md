@@ -1,66 +1,84 @@
 # Souls Habby Little Helper
 
-A small Android helper for event mini-games in **Souls** by Habby. It shows a floating bubble
-over the game and gives suggestions. It never taps for you.
+A lightweight, 100% on-device Android overlay helper for event mini-games in **Souls** by Habby.  
+It floats as a small bubble over the game and highlights optimal moves — **it never taps or plays for you**.
 
-> Unofficial fan project. Not affiliated with or endorsed by Habby. Use at your own risk.
+> **Unofficial fan project.** Not affiliated with or endorsed by Habby. Use at your own risk.
+
+---
 
 ## Tools
 
-- **Lucky Puzzle**: reads the 5×5 board, the current block and the Hold block from the screen,
-  and suggests the placement that reaches the goal (80 % or the full board) in the fewest
-  placements on average. The suggestion comes from a precomputed table of exact optimal values
-  (`app/src/main/assets/lucky20.bin`, `lucky25.bin`) and uses the Hold block when that is better.
-  For the full board it also tells you when Flip All is cheaper than placing more blocks.
-- **Pet Memory**: remembers the cards during the countdown and marks the matching pairs.
-- **Magic Bingo**: reads the 5×5 board and marks the slot that gives the most bingos on average.
-  Every way the rest of the board can go is worked through, assuming the game's own slots are random.
-- **Mimic Capture**: marks the next tile to bomb. It looks for a plan that always traps the mimic and
-  keeps as many tiles as possible inside.
-- **Sweet Gift**: shows which two rewards to swap before you draw, on the normal and the Golden Board.
-- **Find a Hero**: follows the hero card while the cards are shuffled and marks it at the end. Keep the
-  event at its slowest speed.
+All 6 tools run on your phone. Their logic was tested in **70,000+ simulated rounds**. Unless noted, the numbers below come from calculations and simulations, not from play in the real game, and assume the game's random choices are uniform.
 
-More events will be added over time.
+| Tool | Goal | How it decides | Calculated / simulated result |
+|---|---|---|---|
+| **Lucky Puzzle** | Reach **80 %** (or **100 %**) in the fewest moves | Exact optimal value table (`lucky20.bin` / `lucky25.bin`) + live endgame solver, incl. Hold & Flip All | **5.50** moves avg to 80 % (**50 %** in ≤ 5 moves, **98 %** in ≤ 6) · **7.56** cost to 100 % |
+| **Magic Bingo** | **Most bingos** (default) or **4-bingo chest** | Exact backward DP over all remaining turns (0 ms lookup on turns 1–2) | **3.23** bingos avg · **96.7 %** for ≥ 3 · *4-chest mode:* 4+ rises **25.9 % → 26.2 %**, but ≥ 3 drops **96.7 % → 94.7 %** |
+| **Mimic Capture** | Trap the mimic with the largest area | Finds a 100 % guaranteed pen first (fixed or 1-move adaptive), falls back to highest trap odds | **98–99 %** trap rate · ~15 tiles avg area · **0** broken safe plans |
+| **Sweet Gift** | **Golden Gate** (default) or **Gold rewards** (auto on Golden Board) | Exact cell odds from axis duplicates `(rowCount × colCount) / 36`; evaluates all 1–2 swaps | Golden Gate **25.2 % → 36.6 %** (+45 %) · Golden Board gold EV **0.57 → 0.81** (+42 %) |
+| **Pet Memory** | Remember all 6 pairs without mistakes | Stores a compact color fingerprint per card during the 3 s countdown; filters popups, dimming & match overlays | **0** wrong pairs across 1,500 noisy simulated rounds |
+| **Find a Hero** | Track the hero card while shuffling | Tracks empty-slot brightness peaks at 30–60 fps to detect each pair swap; switches to *not sure* on lag | Right in all **6** rounds of a real recording · says *not sure* when frames are missing *(keep event at slowest speed)* |
 
-## How it works
+<details>
+<summary><strong>How each solver works (short breakdown)</strong></summary>
 
-- An Android **accessibility service** takes screenshots of the game window and draws hints in an
-  overlay on top of it.
-- It has no gesture permission and never sends taps.
-- **Find a Hero** needs to see the cards move, so it uses Android's screen recording while it runs.
-  Android asks you every time. The pictures stay in memory and are never saved. This is the only use of
-  the two foreground service permissions in the manifest.
-- Everything runs on the phone. Nothing is sent anywhere.
+- **Lucky Puzzle:** Reads the 5×5 board, active block, and Hold slot. Every legal placement (active or swapped with Hold) is scored against a precomputed optimal table covering all future random blocks. Near the goal, the endgame is solved live, including when **Put in Hold** or **Flip All** (100 % mode) is cheaper.
+- **Magic Bingo:** Waits for two matching scans to confirm your turn, then evaluates every possible future sequence (your picks maximize, the game's random picks average). **Trade-off:** choosing **4-bingo chest** adds less than half a percentage point to your 4+ chance, but you miss the third bingo more often (5.3 % of boards instead of 3.3 %). *Most bingos* is the safest default.
+- **Mimic Capture:** Simulates the mimic's shortest paths to the edge on the 7×7 hex grid. Prioritizes a **guaranteed** trap that holds regardless of which tied shortest path the mimic chooses; only uses probability when no guaranteed pen exists.
+- **Sweet Gift:** Counts duplicate cakes (rows) and candies (columns) on the axes to compute exact draw odds, then exhaustively tests every 1- and 2-swap plan (< 3 ms), avoiding double-counting multiple Gates in the same group and showing the highest-impact swap first.
+- **Pet Memory:** Learns all 6 motifs during the countdown and automatically identifies the card back once flipped. Points to the next pair (or directly to the partner once you flip one) while ignoring overlays and brief interruptions.
+- **Find a Hero:** Locks onto the highlighted hero, measures card-back brightness, and tracks which two slots briefly expose the lighter table during each swap. If frames drop or swaps overlap ambiguously, it still shows its best guess, but marks it as *not sure*.
+
+</details>
+
+*More events will be added over time.*
+
+---
+
+## Privacy & How It Works
+
+- **No auto-tapping:** Uses Android's **Accessibility Service** only to read the game window and draw hint overlays. It has **no gesture permission** and never sends input.
+- **Screen recording (Find a Hero only):** Needs 30–60 fps to follow moving cards, so it uses Android's `MediaProjection` while active (Android prompts you every time). Frames stay in RAM and are never saved. This is the sole reason for the foreground service permissions.
+- **100 % offline:** Zero network permissions, zero telemetry, zero external dependencies. Everything runs on your phone.
+
+---
 
 ## Install
 
-1. Download the APK from [Releases](../../releases) and install it.
-2. Open the app → Settings → turn on the accessibility service.
-   On Android 13+, if the switch is grey: App info → ⋮ → *Allow restricted settings*.
-3. Set battery usage to *Unrestricted* so Android doesn't stop the bubble.
+Requires **Android 11 or newer**.
 
-Requires Android 11 or newer.
+1. Download and install the latest APK from [Releases](../../releases).
+2. Open the app → **Settings** → enable the **Accessibility Service**.
+   - *Android 13+ tip:* if the toggle is greyed out, open **App info → ⋮ → Allow restricted settings** first.
+3. Set battery usage to **Unrestricted** so Android does not kill the floating bubble in the background.
 
-## Build
+---
 
-Plain Android SDK (no AndroidX), Kotlin, Gradle.
+## Build & Test
+
+Built with **plain Android SDK (no AndroidX)**, Kotlin, and Gradle.
 
 ```sh
 ./gradlew assembleDebug testDebugUnitTest
 ```
 
-Slow tests are skipped by default. Add `-Pfull` to run them all.
+- Slow tests are skipped by default; add `-Pfull` to run everything.
+- High-volume headless logic simulations can be scaled with `-Pfull -Dsim.scale=3` (runs all 6 tools on JVM without an emulator).
+- Screen-reading tests use real game screenshots kept outside this repository and are automatically skipped if absent.
 
-Release builds are signed with a key outside the repository:
+### Release builds
+
+Signed with a keystore outside the repository:
 
 ```sh
-SOULS_KEYSTORE=/path/to/souls-helper.jks SOULS_KEYSTORE_PASSWORD=... ./gradlew assembleRelease
+SOULS_KEYSTORE=/path/to/souls-helper.jks \
+SOULS_KEYSTORE_PASSWORD=... \
+./gradlew assembleRelease
 ```
 
-The screen-reading tests use real game screenshots, which are not included in this repository.
-Without them those tests are skipped.
+---
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).
