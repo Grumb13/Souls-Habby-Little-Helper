@@ -6,7 +6,7 @@ class Section(val title: String, val body: String)
 class GuideTab(val name: String, val sections: List<Section>, val showShapes: Boolean = false, val preview: ToolId? = null)
 
 /** Værktøjer, der kan køre i boblen. Et event uden værktøj har kun en guide. */
-enum class ToolId { LUCKY, PETS, BINGO, MIMIC, SWEET, HERO }
+enum class ToolId { LUCKY, PETS, BINGO, MIMIC, SWEET, HERO, COLLAGE }
 
 class Event(
     val id: String,
@@ -206,6 +206,12 @@ object Content {
     )
 
     val events = listOf(luckyPuzzle, petMemory, magicBingo, mimicCapture, sweetGift, findAHero, treasureExcavation)
+
+    /** Team Collage hører ikke til et event og har ingen guide: kun i hjulet, under Tools og på testbænken. */
+    val collage = Event("team-collage", "Team Collage", "Your teams and gear in one picture", 0xFFA6E36B.toInt(), R.drawable.ic_collage, ToolId.COLLAGE, emptyList())
+
+    val wheel = events + collage
+    val tools = wheel.filter { it.tool != null }
 
     fun event(id: String?) = events.firstOrNull { it.id == id }
 }

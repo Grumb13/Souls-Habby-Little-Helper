@@ -16,8 +16,8 @@ android {
         applicationId = "dev.grumb13.soulshelper"
         minSdk = 30   // takeScreenshot, WindowMetrics og WindowInsets.Type kræver Android 11
         targetSdk = 37
-        versionCode = 26
-        versionName = "0.7.2"
+        versionCode = 27
+        versionName = "0.8.0"
     }
 
     // Debug: fast lokal nøgle (ikke i git), så debug-builds kan installeres oven på hinanden.
@@ -41,6 +41,12 @@ android {
         }
     }
     buildTypes {
+        // Testversionen er sin egen app, så den ligger ved siden af den udgivne og aldrig overskriver den.
+        // Navnet "Souls Helper Test" står i src/debug.
+        getByName("debug") {
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+        }
         getByName("release") {
             signingConfig = signingConfigs.findByName("release")
         }

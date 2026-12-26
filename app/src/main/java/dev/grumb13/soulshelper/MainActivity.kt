@@ -397,7 +397,7 @@ class MainActivity : Activity() {
 
         // Indbygget testbænk: én Test-knap for hvert værktøj i appens eget kort- og ikondesign.
         body.addView(Ui.caption(this, "Test tools"))
-        val testRows = Content.events.filter { it.tool != null }.map { ev ->
+        val testRows = Content.tools.map { ev ->
             Ui.eventRow(this, ev, ev.subtitle, Ui.button(this, "Test", "sec", small = true) { openTest(ev.tool!!) })
         }
         body.addView(Ui.group(this, *testRows.toTypedArray()))
@@ -406,7 +406,7 @@ class MainActivity : Activity() {
         val version = packageManager.getPackageInfo(packageName, 0).versionName
         body.addView(Ui.group(this,
             Ui.row(this, "Version", null, Ui.text(this, version ?: "?", 13f, Ui.MUTED)),
-            Ui.row(this, "Never taps for you", "Only reads the screen and shows hints", Ui.icon(this, R.drawable.ic_shield, Ui.GREEN, 22)),
+            Ui.row(this, "Never taps for you", "Reads the screen and shows hints. Team Collage saves a picture only when you tap the camera", Ui.icon(this, R.drawable.ic_shield, Ui.GREEN, 22)),
         ))
     }
 

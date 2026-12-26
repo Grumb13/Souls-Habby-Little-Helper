@@ -2,6 +2,8 @@ package dev.grumb13.soulshelper
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.grumb13.soulshelper.collage.CollageStyle
+import dev.grumb13.soulshelper.collage.Crop
 import dev.grumb13.soulshelper.game.SavedGrid
 
 /** Indstillinger delt mellem appen og boble-tjenesten (samme proces, samme fil). */
@@ -39,6 +41,19 @@ class Prefs(ctx: Context) {
         if (g == null) sp.edit().remove("calib_${t.name}").apply()
         else if (g != savedGrid(t)) sp.edit().putString("calib_${t.name}", g.encode()).apply()
     }
+
+    // Team Collage: valgene huskes til næste gang. Tilstanden er billedernes numre og pladser (CollageState).
+    var collageDown by flag("collage_down", false)
+    var collageNames by flag("collage_names", true)
+    var collageCrop by flag("collage_crop", false)
+    var collageBarBottom by flag("collage_bar_bottom", false)
+    var collageState: String?
+        get() = sp.getString("collage_state", null)
+        set(v) = sp.edit().putString("collage_state", v).apply()
+    /** 0-3: hold top, hold bund, gear top, gear bund (procent). */
+    fun collageCut(i: Int) = sp.getInt("collage_cut_$i", 0)
+    fun setCollageCut(i: Int, v: Int) = sp.edit().putInt("collage_cut_$i", v).apply()
+    fun collageStyle() = CollageStyle(collageDown, collageNames, Crop(collageCrop, IntArray(4) { collageCut(it) }))
 
     val luckyTarget get() = if (luckyFull) 25 else 20
     val bubbleDp get() = intArrayOf(44, 52, 60)[bubbleSize.coerceIn(0, 2)]

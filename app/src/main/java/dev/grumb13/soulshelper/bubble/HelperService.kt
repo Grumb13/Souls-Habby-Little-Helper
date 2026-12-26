@@ -82,7 +82,7 @@ import kotlin.math.abs
  * Den TRYKKER ALDRIG i spillet: config har ingen canPerformGestures, og koden kalder aldrig dispatchGesture.
  */
 class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferenceChangeListener {
-    private lateinit var wm: WindowManager
+    internal lateinit var wm: WindowManager; private set
     private lateinit var prefs: Prefs
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -96,6 +96,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private var marks: MarkView? = null
     private var hint: HintCard? = null
     private lateinit var hintLp: WindowManager.LayoutParams
+    private val collage = CollageTool(this)
     private var layer: BackHost? = null   // vifte, ark eller guidekort (ét ad gangen)
     private var snapAnim: ValueAnimator? = null
     private var screenSize = 0 to 0       // målene, overlays er lagt efter
@@ -155,7 +156,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private var sweetGiveUpAt = 0L
     private var sweetShown: Any? = null
     /** Et skærmbillede er på vej (kun main). Frigives kun af den optagelse, der satte det ([capToken]). */
-    private var busy = false
+    internal var busy = false; private set
     @Volatile private var capToken = 0
     private var shotAt = 0L               // hvornår seneste skærmbillede blev bestilt
     /** Beslutningslogikken bag [onReading] (ren Kotlin, testbar på JVM'en). Kun main-tråden. */
@@ -224,7 +225,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private fun stopKeeping() { val mem = memory(); stopTool(); kept = mem }
 
     /** Det, et værktøj har husket i runden, og som ikke kan aflæses igen. */
-    private fun memory(): Any? = pets ?: sweet ?: mimic ?: heroAnswer()
+    private fun memory(): Any? = if (tool == ToolId.COLLAGE) ToolId.COLLAGE else pets ?: sweet ?: mimic ?: heroAnswer()
 
     private fun heroAnswer(): HeroAnswer? {
         val st = heroLast?.takeIf { it.phase == HeroTracker.Phase.PICK || it.phase == HeroTracker.Phase.COVERED } ?: return null
@@ -235,7 +236,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     override fun onDestroy() {
         tearDown()
-        worker.shutdownNow(); solver.shutdownNow(); saver.shutdown()   // et debug-billede på vej må gøres færdigt
+        worker.shutdownNow(); solver.shutdownNow(); saver.shutdown(); collage.destroy()   // et debug-billede på vej må gøres færdigt
         super.onDestroy()
     }
 
@@ -259,6 +260,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     private fun removeOverlays() {
         listOfNotNull(layer, bubble, marks, hint).forEach { v -> runCatching { wm.removeView(v) } }
+        collage.detach()
         layer = null; bubble = null; marks = null; hint = null
     }
 
@@ -318,7 +320,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         gameInFront = front
         val bench = wasBench; wasBench = front && TestBenchActivity.visible
         Log.i(TAG, "game in front: $front")
-        if (!front) { if (!bench) pause() else if (tool != null) stopTool() }   // testbænkens runde hører ikke til spillet
+        if (!front) { if (!bench || tool == ToolId.COLLAGE) pause() else if (tool != null) stopTool() }   // testbænkens runde hører ikke til spillet
         refreshVisibility()
         if (!front) return
         // Tjek igen, når forsinkelsen er gået: har man forladt spillet imens, startes intet.
@@ -358,11 +360,12 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         val show = shouldShow()
         bubble?.visibility = if (show) View.VISIBLE else View.GONE
         if (!show) { closeLayer(); hideHint(); marks?.clear() }
+        collage.refresh()
     }
 
     // ------------------------------------------------------------------ vinduer
 
-    private fun overlayLp(w: Int, h: Int, flags: Int) = WindowManager.LayoutParams(
+    internal fun overlayLp(w: Int, h: Int, flags: Int) = WindowManager.LayoutParams(
         w, h, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
         PixelFormat.TRANSLUCENT,
@@ -372,9 +375,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
     }
 
-    private val screenW get() = wm.currentWindowMetrics.bounds.width()
-    private val screenH get() = wm.currentWindowMetrics.bounds.height()
-    private val insets get() = wm.currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+    internal val screenW get() = wm.currentWindowMetrics.bounds.width()
+    internal val screenH get() = wm.currentWindowMetrics.bounds.height()
+    internal val insets get() = wm.currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
 
     @SuppressLint("ClickableViewAccessibility")
     private fun addOverlays() {
@@ -389,6 +392,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         hint = hc
         placeHint()
         wm.addView(hc, hintLp)
+        collage.attach()                  // under boblen, som altid skal kunne rammes
 
         val bv = BubbleView(this).apply { discPx = dp(prefs.bubbleDp.toFloat()) }
         bubbleLp = overlayLp(-2, -2, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -465,7 +469,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                     ToolId.MIMIC -> onMimicTouch()
                     ToolId.SWEET -> onSweetTouch()
                     ToolId.LUCKY -> if (grid != null) onGameTouch()
-                    ToolId.HERO -> Unit
+                    ToolId.HERO, ToolId.COLLAGE -> Unit
                     null -> if (heroOld) onOldHeroTouch()
                 } }
                 MotionEvent.ACTION_DOWN -> { snapAnim?.cancel(); sx = e.rawX; sy = e.rawY; ox = bubbleLp.x; oy = bubbleLp.y; moved = false; v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start() }
@@ -495,6 +499,12 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     /** Boblen er let at ramme ved en fejl, og kortene i Pet Memory kan ikke læses igen: tilbyd at fortsætte. */
     private fun stopByHand() {
+        if (tool == ToolId.COLLAGE) {
+            val n = collage.taken
+            stopTool()
+            if (n > 0) showHint("ok", "Team Collage", "Stopped", "$n picture${if (n > 1) "s are" else " is"} kept for later", action = "Continue") { startCollage() }
+            return
+        }
         val mem = pets?.takeIf { petAt != null }
         stopTool()
         if (mem == null) return
@@ -520,19 +530,46 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
      * Laget tager fokus, så Tilbage lukker det i stedet for at ramme spillet. Spillets vindue er så ikke
      * "aktivt", men [gameWindow] falder tilbage til det øverste app-vindue, så værktøj og lag bliver stående.
      */
-    private fun showLayer(v: View) {
+    private fun showLayer(v: View, onBack: () -> Unit = { closeLayer() }) {
         closeLayer()
-        val host = BackHost(this, v, marks?.rootWindowInsets?.isVisible(WindowInsets.Type.statusBars()) == false) { closeLayer() }
+        val host = BackHost(this, v, marks?.rootWindowInsets?.isVisible(WindowInsets.Type.statusBars()) == false, onBack)
         if (runCatching { wm.addView(host, overlayLp(-1, -1, WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)) }.onFailure { Log.w(TAG, "layer", it) }.isFailure) return
         layer = host
         bubble?.visibility = View.GONE
+        collage.refresh()
     }
 
-    private fun closeLayer() {
+    internal fun closeLayer() {
         layer?.let { runCatching { wm.removeView(it) } }
         layer = null
         if (shouldShow()) bubble?.visibility = View.VISIBLE
         if (tool == null && bubble?.mode == BubbleView.Mode.OPEN) setMode(BubbleView.Mode.IDLE)
+        collage.refresh()
+    }
+
+    // ------------------------------------------------------------------ Team Collage (resten ligger i CollageTool)
+
+    internal fun showSheet(card: View, onBack: () -> Unit): FrameLayout =
+        scrim(card, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, 460).also { showLayer(it, onBack) }
+
+    internal fun collageOpen(sheet: View?) = sheet != null && layer?.content === sheet
+    internal fun collageBar() = tool == ToolId.COLLAGE && layer == null && shouldShow()
+
+    /** Opsætningen er overstået, eller et stoppet forløb fortsættes. */
+    internal fun startCollage() { kept = ToolId.COLLAGE; startTool(ToolId.COLLAGE) }
+
+    /** Collagen ligger i Galleri. Spilleren kan være gået ud af spillet imens. */
+    internal fun collageSaved() {
+        if (pausedTool == ToolId.COLLAGE) { pausedTool = null; kept = null }
+        if (tool == ToolId.COLLAGE) { closeLayer(); stopTool() }
+        if (tool == null && shouldShow()) showHint("ok", "Team Collage", "Saved to Gallery", "The single pictures are deleted again", action = "Make another") { startTool(ToolId.COLLAGE) }
+    }
+
+    /** Ét billede af spillet. [done] kører på worker-tråden og ejer billedet; dens [Boolean] svarer på main, om værktøjet stadig kører. */
+    internal fun takePicture(onFail: () -> Unit, done: (Bitmap, () -> Boolean) -> Unit) {
+        stayAwake()
+        val s = session
+        picture(s, { onFail() }) { b, _, _ -> done(b) { s == session } }
     }
 
     /**
@@ -541,7 +578,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
      */
     private fun openFan() {
         val bv = bubble ?: return
-        val evs = Content.events.filter { prefs.inBubble(it.id) }
+        val evs = Content.wheel.filter { prefs.inBubble(it.id) }
         val initIdx = prefs.lastWheelEvent?.let { id -> evs.indexOfFirst { it.id == id }.takeIf { it >= 0 } } ?: 0
         var wheel: OrbitWheelView? = null
         wheel = OrbitWheelView(
@@ -723,6 +760,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     private fun startTool(t: ToolId) {
         if (!prefs.bubbleOn || asleep) return
+        if (t == ToolId.COLLAGE && kept != ToolId.COLLAGE) { stopTool(); collage.openSetup(); return }
         val mem = kept
         kept = null; pausedTool = null; heroAsk = false; stoppedByHand = false; heroOld = false; heroLast = null; heroTable = null
         main.removeCallbacksAndMessages(START)
@@ -736,7 +774,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         mimic = null; mimicAt = null; mimicAsked = null; mimicAdvice = null; mimicFailed = false; calibration.miss()
         sweet = null; sweetAt = null; sweetLast = null; sweetBase = null; sweetPlan = null
         marks?.clear()
-        bubble?.setBadge(Content.events.first { it.tool == t })
+        bubble?.setBadge(Content.tools.first { it.tool == t })
         setMode(BubbleView.Mode.BUSY)
         stayAwake()
         if (t == ToolId.PETS) { startPets(mem); return }
@@ -744,6 +782,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (t == ToolId.MIMIC) { startMimic(mem); return }
         if (t == ToolId.SWEET) { startSweet(mem); return }
         if (t == ToolId.HERO) { startHero(); return }
+        if (t == ToolId.COLLAGE) { hideHint(); setMode(BubbleView.Mode.ACTIVE); collage.started(); return }
         resetScanState()
         showHint("spin", "Lucky Puzzle · 1/3", "Checking the screen", "Looking for the 5×5 board")
         findBoard(t, session, 1)
@@ -826,6 +865,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         main.removeCallbacksAndMessages(HERO_GUARD)
         marks?.clear(); hideHint()
         if (layer == null) setMode(BubbleView.Mode.IDLE)
+        collage.stopped()
     }
 
     private fun resetScanState() { decider = ScanDecider(prefs.luckyTarget); touchAt = 0L }
@@ -1659,7 +1699,17 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
      * og frigives kun af denne optagelse (token), ikke af en gammel, der lander efter et stop.
      * [over]: på ældre Android skjules kun de af vores overlays, der ligger over dette område (null: alle).
      */
-    private fun capture(s: Int, onFail: (Int) -> Unit, attempt: Int = 0, over: Rect? = null, done: (Pixels, Int, Int) -> Unit) {
+    private fun capture(s: Int, onFail: (Int) -> Unit, over: Rect? = null, done: (Pixels, Int, Int) -> Unit) = picture(s, onFail, 0, over) { bmp, x, y ->
+        val px = try {
+            val arr = IntArray(bmp.width * bmp.height)
+            bmp.getPixels(arr, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+            Pixels(bmp.width, bmp.height, arr)
+        } finally { bmp.recycle() }
+        if (s == session) done(px, x, y)
+    }
+
+    /** Som [capture], men [done] får selve billedet og skal slippe det igen. */
+    private fun picture(s: Int, onFail: (Int) -> Unit, attempt: Int = 0, over: Rect? = null, done: (Bitmap, Int, Int) -> Unit) {
         val tok = ++capToken
         busy = true
         // For tidligt efter forrige billede siger Android nej, og på ældre Android har overlays så blinket forgæves.
@@ -1668,7 +1718,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         else shoot(s, tok, onFail, attempt, over, done)
     }
 
-    private fun shoot(s: Int, tok: Int, onFail: (Int) -> Unit, attempt: Int, over: Rect?, done: (Pixels, Int, Int) -> Unit) {
+    private fun shoot(s: Int, tok: Int, onFail: (Int) -> Unit, attempt: Int, over: Rect?, done: (Bitmap, Int, Int) -> Unit) {
         val watch = Any()
         fun release() { main.removeCallbacksAndMessages(watch); if (tok == capToken) busy = false }
         fun fail(code: Int) { main.removeCallbacksAndMessages(watch); if (tok == capToken) { busy = false; if (s == session) onFail(code) } }
@@ -1696,12 +1746,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 val bmp = if (win != null && r.width() > 0 && r.height() > 0 && (raw.width != r.width() || raw.height != r.height())) {
                     try { Bitmap.createScaledBitmap(raw, r.width(), r.height(), false) } finally { raw.recycle() }
                 } else raw
-                val px = try {
-                    val arr = IntArray(bmp.width * bmp.height)
-                    bmp.getPixels(arr, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-                    Pixels(bmp.width, bmp.height, arr)
-                } finally { bmp.recycle() }
-                if (s == session && tok == capToken) done(px, r.left, r.top)
+                if (s == session && tok == capToken) done(bmp, r.left, r.top) else bmp.recycle()
             } catch (e: Throwable) {
                 Log.w(TAG, "scan failed", e)
                 main.post { fail(-2) }
@@ -1712,7 +1757,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             // For tæt på forrige billede: prøv igen, stadig busy, men kun nogle gange; ellers som en almindelig fejl.
             if (code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && s == session && attempt < MAX_SHOT_RETRIES) {
                 main.removeCallbacksAndMessages(watch)
-                main.postDelayed({ if (tok == capToken) { if (s == session) capture(s, onFail, attempt + 1, over, done) else busy = false } }, RETRY_MS)
+                main.postDelayed({ if (tok == capToken) { if (s == session) picture(s, onFail, attempt + 1, over, done) else busy = false } }, RETRY_MS)
             } else fail(code)
         }
         if (win != null && Build.VERSION.SDK_INT >= 34) {
@@ -1727,7 +1772,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         } else {
             // Ældre Android: skjul egne overlays et øjeblik og tag hele skærmen. Bagefter vises kun
             // det, vi selv skjulte og som stadig er skjult (er det lukket/gemt imens, forbliver det).
-            val views = listOfNotNull(marks, bubble, hint, layer).filter { it.visibility == View.VISIBLE && (over == null || onScreen(it, over)) }
+            val views = listOfNotNull(marks, bubble, hint, layer, collage.overlay).filter { it.visibility == View.VISIBLE && (over == null || onScreen(it, over)) }
             views.forEach { it.visibility = View.INVISIBLE }
             restore = { restore = {}; views.forEach { if (it.visibility == View.INVISIBLE && (it !== hint || s == session)) it.visibility = View.VISIBLE } }
             main.postDelayed({

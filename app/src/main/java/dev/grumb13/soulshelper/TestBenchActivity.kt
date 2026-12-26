@@ -36,7 +36,7 @@ import kotlin.math.hypot
 import kotlin.random.Random
 
 /**
- * Indbygget testbænk til alle 6 værktøjer – tegnet 100 % i kode uden skærmbilleder fra spillet.
+ * Indbygget testbænk til alle værktøjer – tegnet 100 % i kode uden skærmbilleder fra spillet.
  * Boblen ser testbænken som spillet, så alle scannere, løsere og overlays kan afprøves direkte.
  */
 class TestBenchActivity : Activity() {
@@ -56,7 +56,7 @@ class TestBenchActivity : Activity() {
 
     private fun setupTool(intent: Intent) {
         val tool = intent.getStringExtra(EXTRA_TOOL)?.let { name -> ToolId.entries.firstOrNull { it.name == name } } ?: ToolId.LUCKY
-        val ev = Content.events.first { it.tool == tool }
+        val ev = Content.tools.first { it.tool == tool }
 
         val root = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
         val status = Ui.text(this, "", 11.5f, Ui.MUTED)
@@ -67,6 +67,7 @@ class TestBenchActivity : Activity() {
             ToolId.MIMIC -> MimicBenchView(this) { status.text = it }
             ToolId.SWEET -> SweetBenchView(this) { status.text = it }
             ToolId.HERO -> HeroBenchView(this) { status.text = it }
+            ToolId.COLLAGE -> TeamBenchView(this) { status.text = it }
         }
         activeView = bench
         root.addView(bench, FrameLayout.LayoutParams(-1, -1))
@@ -1019,5 +1020,52 @@ private class SweetBenchView(ctx: Context, private val onStatus: (String) -> Uni
             }
             else -> label(c, "Rewards cannot be changed during drawing.", g.cx - 0.6f * pitch, by, 13f * k)
         }
+    }
+}
+
+// ------------------------------------------------------------------ 7. Team Collage
+
+/** Fem hold med hver en holdside og en gearside. Farve og tal er forskellige, så forbyttede billeder ses med det samme. */
+private class TeamBenchView(ctx: Context, private val onStatus: (String) -> Unit) : BenchView(ctx) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var team = 0
+    private var page = 0
+    private val tab get() = width / 5f
+    private val tabY get() = height * 0.18f
+    private val pageY get() = height - maxOf(bottomInset.toFloat(), context.dp(92f)) - context.dp(64f)
+
+    init { status() }
+
+    private fun status() { onStatus("Team ${team + 1} · ${if (page == 0) "Team" else "Gear"}"); invalidate() }
+    override fun onPrimary() { team = 0; page = 0; status() }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked != MotionEvent.ACTION_UP) return true
+        if (e.y in tabY..tabY + context.dp(44f)) team = (e.x / tab).toInt().coerceIn(0, 4)
+        if (e.y in pageY..pageY + context.dp(48f)) page = if (e.x < width / 2f) 0 else 1
+        status(); return true
+    }
+
+    private fun tone(shift: Int, s: Float, v: Float) = Color.HSVToColor(floatArrayOf((floatArrayOf(24f, 205f, 285f, 140f, 350f)[team] + shift) % 360f, s, v))
+    private fun box(c: Canvas, x: Float, y: Float, w: Float, h: Float, color: Int) { p.color = color; c.drawRoundRect(x, y, x + w, y + h, context.dp(8f), context.dp(8f), p) }
+    private fun text(c: Canvas, s: String, x: Float, y: Float, sp: Float) { p.color = Color.WHITE; p.textSize = context.dp(sp); p.textAlign = Paint.Align.CENTER; p.typeface = Ui.BOLD; c.drawText(s, x, y, p) }
+
+    override fun onDraw(c: Canvas) {
+        val g = context.dp(6f); val w = width.toFloat()
+        c.drawColor(tone(0, 0.35f, 0.30f))
+        for (i in 0 until 5) { box(c, i * tab + g / 2, tabY, tab - g, context.dp(44f), if (i == team) tone(0, 0.6f, 0.75f) else 0x55000000); text(c, "Team ${i + 1}", (i + 0.5f) * tab, tabY + context.dp(27f), 12f) }
+        for (i in 0..1) { box(c, i * w / 2 + g, pageY, w / 2 - 2 * g, context.dp(48f), if (i == page) tone(0, 0.6f, 0.75f) else 0x55000000); text(c, if (i == 0) "Team" else "Gear", (i + 0.5f) * w / 2, pageY + context.dp(29f), 14f) }
+        val top = tabY + context.dp(60f); val row = (pageY - top - g) / if (page == 0) 2 else 5
+        if (page == 0) for (i in 0 until 5) {
+            val n = if (i < 2) 2 else 3; val k = if (i < 2) i else i - 2; val cw = w / 3
+            val x = (w - n * cw) / 2 + k * cw + g; val y = top + (if (i < 2) 0f else row)
+            box(c, x, y, cw - 2 * g, row - 2 * g, tone(i * 40, 0.45f, 0.65f)); text(c, "Lv. ${210 + team * 7 - i * 4}", x + cw / 2 - g, y + row / 2, 15f)
+        } else for (r in 0 until 5) for (k in 0 until 6) {
+            val cw = w / 6
+            box(c, k * cw + g / 2, top + r * row, cw - g, row - g, tone(k * 50 + r * 20, if (k == 0) 0.3f else 0.5f, 0.6f))
+            text(c, if (k == 0) "H${r + 1}" else "+${team * 3 + r + k}", (k + 0.5f) * cw, top + (r + 0.5f) * row, 12f)
+        }
+        text(c, if (page == 0) "Team ${team + 1}" else "Team ${team + 1} gear", w / 2, tabY - context.dp(16f), 20f)
     }
 }

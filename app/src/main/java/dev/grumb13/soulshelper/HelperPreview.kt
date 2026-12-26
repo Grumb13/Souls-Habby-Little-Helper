@@ -41,6 +41,7 @@ class HelperPreview(ctx: Context, private val tool: ToolId) : FrameLayout(ctx) {
             ToolId.MIMIC -> 450f to 442f
             ToolId.SWEET -> 430f to 430f
             ToolId.HERO -> 330f to 270f
+            ToolId.COLLAGE -> return               // har ingen guide
         }
         s = minOf((w - context.dp(28f)) / rw, (h - context.dp(28f)) / rh); mx = w / 2f; my = h / 2f
         when (tool) {
@@ -50,6 +51,7 @@ class HelperPreview(ctx: Context, private val tool: ToolId) : FrameLayout(ctx) {
             ToolId.MIMIC -> marks.showMimic(mimic(), 0f, 0f, 17)
             ToolId.SWEET -> marks.showSweet(sweet(), 0f, 0f, SweetGift.Swap(28, 7))
             ToolId.HERO -> marks.showHero(heroCard(4), true)
+            ToolId.COLLAGE -> Unit
         }
     }
 
@@ -92,6 +94,7 @@ class HelperPreview(ctx: Context, private val tool: ToolId) : FrameLayout(ctx) {
                 }
             }
             ToolId.HERO -> for (i in 0 until 6) heroCard(i).let { tile(c, it.centerX(), it.centerY(), it.width() / 2, it.height() / 2, 8f * s, SHUT) }
+            ToolId.COLLAGE -> Unit
         }
     }
 

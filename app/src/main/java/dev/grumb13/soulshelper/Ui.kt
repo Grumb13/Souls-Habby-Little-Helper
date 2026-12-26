@@ -287,7 +287,7 @@ object Ui {
      * indstillinger ud; "Start" virker også, når den er foldet ind.
      */
     fun toolList(ctx: Context, prefs: Prefs, inApp: Boolean, onExpanded: ((View) -> Unit)? = null, onStart: (ToolId) -> Unit): View =
-        group(ctx, *Content.events.filter { it.tool != null }.map { e ->
+        group(ctx, *Content.tools.map { e ->
             val id = e.tool!!
             val sub = when (id) {
                 ToolId.LUCKY -> "Shows where each block goes"
@@ -296,6 +296,7 @@ object Ui {
                 ToolId.MIMIC -> "Marks the best tile to bomb"
                 ToolId.SWEET -> "Shows what to swap before you draw"
                 ToolId.HERO -> "Follows the card. Needs screen recording"
+                ToolId.COLLAGE -> e.subtitle
             }
             val head = eventRow(ctx, e, sub, button(ctx, "Start", small = true) { onStart(id) })
             val box = vertical(ctx)
@@ -306,7 +307,8 @@ object Ui {
                 else -> Unit
             }
             if (inApp) box.addView(row(ctx, "Show in bubble", null, Switch(ctx, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) }))
-            box.addView(calibrationRow(ctx, prefs, id))
+            if (id != ToolId.COLLAGE) box.addView(calibrationRow(ctx, prefs, id))
+            if (box.childCount == 0) return@map head      // intet at folde ud
             val item = vertical(ctx).apply { addView(head); addView(box, lp()) }
             collapsible(ctx, head, box, prefs.toolOpen(e.id), { prefs.setToolOpen(e.id, it) }) { onExpanded?.invoke(item) }
             item

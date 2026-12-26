@@ -9,7 +9,7 @@ It floats as a small bubble over the game and highlights optimal moves — **it 
 
 ## Tools
 
-All 6 tools run on your phone. Their logic was tested in **70,000+ simulated rounds**. Unless noted, the numbers below come from calculations and simulations, not from play in the real game, and assume the game's random choices are uniform.
+All 6 event tools run on your phone. Their logic was tested in **70,000+ simulated rounds**. Unless noted, the numbers below come from calculations and simulations, not from play in the real game, and assume the game's random choices are uniform.
 
 > **Not everything has been tried live yet.** I can only test a tool in the real game while its event is running, and some of them haven't been live since I built the tool. Those were built and tested with recordings, screenshots and simulations instead. If a hint looks wrong, trust the game and please [open an issue](../../issues), preferably with a screenshot.
 
@@ -34,6 +34,8 @@ All 6 tools run on your phone. Their logic was tested in **70,000+ simulated rou
 
 </details>
 
+**Team Collage** isn't tied to an event: photograph up to 5 teams, with or without gear, and get them as one picture. You switch team in the game yourself and tap the camera; swap, retake, crop and share afterwards.
+
 *More events will be added over time.*
 
 ---
@@ -42,6 +44,7 @@ All 6 tools run on your phone. Their logic was tested in **70,000+ simulated rou
 
 - **No auto-tapping:** Uses Android's **Accessibility Service** only to read the game window and draw hint overlays. It has **no gesture permission** and never sends input.
 - **Screen recording (Find a Hero only):** Needs 30–60 fps to follow moving cards, so it uses Android's `MediaProjection` while active (Android prompts you every time). Frames stay in RAM and are never saved. This is the sole reason for the foreground service permissions.
+- **Saved pictures (Team Collage only):** A picture is saved only when you tap the camera. The single pictures stay in the app's private storage until you save the collage or start over. The finished collage goes to your Gallery (`Pictures/Souls Helper`), also when you tap Share.
 - **100 % offline:** Zero network permissions, zero telemetry, zero external dependencies. Everything runs on your phone.
 
 ---
@@ -66,7 +69,7 @@ Built with **plain Android SDK (no AndroidX)**, Kotlin, and Gradle.
 ```
 
 - Slow tests are skipped by default; add `-Pfull` to run everything.
-- High-volume headless logic simulations can be scaled with `-Pfull -Dsim.scale=3` (runs all 6 tools on JVM without an emulator).
+- High-volume headless logic simulations can be scaled with `-Pfull -Dsim.scale=3` (runs all 6 event tools on JVM without an emulator).
 - Screen-reading tests use real game screenshots kept outside this repository and are automatically skipped if absent.
 
 ### Release builds
