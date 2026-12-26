@@ -12,6 +12,9 @@ over the game and gives suggestions. It never taps for you.
   placements on average. The suggestion comes from a precomputed table of exact optimal values
   (`app/src/main/assets/lucky20.bin`, `lucky25.bin`) and uses the Hold block when that is better.
   For the full board it also tells you when Flip All is cheaper than placing more blocks.
+- **Pet Memory**: remembers the cards during the countdown and marks the matching pairs.
+- **Magic Bingo**: reads the 5×5 board and marks the slot that gives the most bingos on average.
+  Every way the rest of the board can go is worked through, assuming the game's own slots are random.
 
 More events will be added over time.
 

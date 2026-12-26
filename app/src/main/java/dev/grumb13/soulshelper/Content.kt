@@ -1,19 +1,12 @@
 package dev.grumb13.soulshelper
 
-/** Hvor en oplysning kommer fra. Vises som mærke på hvert guide-afsnit. */
-enum class Source(val label: String, val color: Int) {
-    GAME("GAME", 0xFF33D3EE.toInt()),        // fra spillets egne Tips
-    OURS("OURS", 0xFFC4B5FF.toInt()),        // vores råd
-    UNVERIFIED("UNVERIFIED", 0xFFFFC857.toInt()), // ikke bekræftet i spillet endnu
-}
-
-class Section(val title: String, val body: String, vararg val sources: Source)
+class Section(val title: String, val body: String)
 
 /** En fane i et events guide (fx Guide, Shapes, Tips). */
 class GuideTab(val name: String, val sections: List<Section>, val showShapes: Boolean = false)
 
 /** Værktøjer, der kan køre i boblen. Et event uden værktøj har kun en guide. */
-enum class ToolId { LUCKY }
+enum class ToolId { LUCKY, PETS, BINGO }
 
 class Event(
     val id: String,
@@ -23,7 +16,6 @@ class Event(
     val icon: Int,
     val tool: ToolId?,
     val tabs: List<GuideTab>,
-    val template: Boolean = false,
     val banner: Int? = null,
 )
 
@@ -33,39 +25,110 @@ object Content {
         icon = R.drawable.ic_lucky, tool = ToolId.LUCKY,
         tabs = listOf(
             GuideTab("Guide", listOf(
-                Section("How it works", "Place blocks on the 5×5 board to flip tiles and reveal hidden rewards. Every placement costs the same number of tickets, whatever the shape.", Source.GAME),
-                Section("Placing a block", "Tap a tile to see a see-through preview. No tickets are spent yet, and you can tap another tile to move it. Choose places the block and spends the tickets.", Source.GAME),
-                Section("Off the board", "Parts of a block outside the board flip nothing. A block can't be placed where only flipped tiles remain.", Source.GAME),
-                Section("Lines", "Completing a row or column flips the whole line and gives a Line Reward.", Source.GAME),
-                Section("Hold", "Hold stores the current block. If Hold was empty, a new block appears. Tap Hold again to swap.", Source.GAME),
-                Section("Round chest and Next", "Flip enough tiles to earn the Round Reward, then Next Round starts a new one. Unopened tile rewards and the held block are lost, and you can't go back. No Next Round in the final round.", Source.GAME),
-                Section("Flip All", "Flips every remaining tile at once for 160 tickets per unflipped tile, 2400 at most. Board and line rewards count, the Round Reward doesn't.", Source.GAME),
+                Section("How it works", "Place blocks on the 5×5 board to flip tiles and reveal hidden rewards. Every placement costs the same number of tickets, whatever the shape."),
+                Section("Placing a block", "Tap a tile to see a see-through preview. No tickets are spent yet, and you can tap another tile to move it. Choose places the block and spends the tickets."),
+                Section("Off the board", "Parts of a block outside the board flip nothing. A block can't be placed where only flipped tiles remain."),
+                Section("Lines", "Completing a row or column flips the whole line and gives a Line Reward."),
+                Section("Hold", "Hold stores the current block. If Hold was empty, a new block appears. Tap Hold again to swap."),
+                Section("Round chest and Next", "Flip enough tiles to earn the Round Reward, then Next Round starts a new one. Unopened tile rewards and the held block are lost, and you can't go back. No Next Round in the final round."),
+                Section("Flip All", "Flips every remaining tile at once for 160 tickets per unflipped tile, 2400 at most. Board and line rewards count, the Round Reward doesn't."),
             )),
             GuideTab("Shapes", emptyList(), showShapes = true),
             GuideTab("Tips", listOf(
-                Section("Stop at the chest", "The chest seems to open at 80 % (20 of 25). Reach it with as few placements as possible, then tap Next Round.", Source.OURS, Source.UNVERIFIED),
-                Section("Think ahead", "Every shape costs the same. The most new tiles now is not always best: the helper picks the placement that leaves the fewest placements to the goal.", Source.OURS),
-                Section("Keep Hold filled", "An empty Hold gives you a free extra block to choose from. Park a block there and swap when the other one fits badly.", Source.OURS),
-                Section("Use the edges", "A block hanging off the edge wastes cells. The 2×2 fits every corner without loss, the L only the top-left one.", Source.OURS),
-                Section("Flip All only for the last tiles", "It gives no Round Reward, so claim the chest first. After that it beats placing blocks when only one or a few awkward tiles are left. With the full-board goal the helper tells you when.", Source.OURS),
+                Section("Stop at the chest", "When the round chest lights up, the round is cleared. Tap Next Round and save your tickets for the next board."),
+                Section("Think ahead", "The most new tiles right now is not always the best move. Pick the spot that leaves a board the next blocks can finish. The helper works this out for you."),
+                Section("Keep Hold filled", "Fill an empty Hold right away, so you always have two blocks to choose from. Swap when the held block fits better."),
+                Section("Mind the corners", "Parts hanging off the board are wasted. The 2×2 and the 3-line reach every corner without waste, the L all but the bottom-right, the T only the top two. Keep the Cross for the middle."),
+                Section("Save Flip All for the last tiles", "It gives no Round Reward, so earn the chest with blocks first. With one tile left, Flip All is cheaper than a block. With two left, it pays off if each would need its own block."),
             )),
         ),
     )
 
-    /** Skabelon for et event uden værktøj: viser, hvordan en ren guide ser ud i app og boble. */
-    val guideTemplate = Event(
-        id = "template", name = "Guide-only Event", subtitle = "Template · no tool, guide only", color = 0xFFFF6FB1.toInt(),
-        icon = R.drawable.ic_guide, tool = null, template = true,
+    // Teksterne bygger på database/events/<navn>.json.
+    val petMemory = Event(
+        id = "pet-memory", name = "Pet Memory", subtitle = "Find the matching pet cards", color = 0xFFFFB45C.toInt(),
+        icon = R.drawable.ic_pet, tool = ToolId.PETS,
         tabs = listOf(
             GuideTab("Guide", listOf(
-                Section("This is a template", "Events without a tool look like this. In the bubble they open a small guide card over the game instead of starting a tool."),
-                Section("What goes here", "The event's rules and rewards, written short enough to read in a few seconds while playing."),
-                Section("Tips", "Two or three concrete tips. Mark what comes from the game and what is our own advice."),
+                Section("How it works", "The board has 12 cards, two of each pet. Remember where they are and match the identical ones."),
+                Section("Look first", "The cards are shown face up during a 3-second countdown. Then they are turned over."),
+                Section("Memory Coins", "Matching pairs earn Memory Coins. Spend them in the Exchange tab, which stays open for 3 days after the event."),
+            )),
+            GuideTab("Tips", listOf(
+                Section("Start the helper first", "Start it in the bubble before the round begins. It reads the cards during the countdown and marks each pair with a number."),
+                Section("Remember colours, not pets", "Each pet has its own background colour. Six colours are quicker to remember than six pets."),
+                Section("Go row by row", "Read the board from the top left, one row at a time, and say the colours to yourself."),
+                Section("Start with the pairs you know", "Match the ones you are sure of first. Every pair removed leaves fewer cards to guess between."),
             )),
         ),
     )
 
-    val events = listOf(luckyPuzzle, guideTemplate)
+    val magicBingo = Event(
+        id = "magic-bingo", name = "Magic Bingo", subtitle = "Get five in a row", color = 0xFFB79BFF.toInt(),
+        icon = R.drawable.ic_bingo, tool = ToolId.BINGO,
+        tabs = listOf(
+            GuideTab("Guide", listOf(
+                Section("How it works", "Open slots on the 5×5 board and get five in a row: across, down or diagonally."),
+                Section("Eight turns", "You choose a slot, and the game opens a random one as well. After eight turns, 16 of the 25 slots are open."),
+                Section("Lucky Gems", "Lucky Gems open the slots."),
+                Section("Bingo Rewards", "There is a reward for each of the first four bingos on a board."),
+            )),
+            GuideTab("Tips", listOf(
+                Section("Let the helper choose", "Start it on the open board. It works through every way the rest can go and marks the slot that gives the most bingos on average."),
+                Section("Start in the middle", "Four lines cross in the middle slot, more than anywhere else."),
+                Section("Use slots that count twice", "When you can choose, pick a slot where two lines you have started cross each other."),
+                Section("What to expect", "With the best choices, about 7 of 10 boards end with three bingos and 1 of 4 with four."),
+            )),
+        ),
+    )
+
+    val mimicCapture = Event(
+        id = "mimic-capture", name = "Mimic Capture", subtitle = "Block the way out, then blow it up", color = 0xFFFF7A6B.toInt(),
+        icon = R.drawable.ic_bomb, tool = null,
+        tabs = listOf(
+            GuideTab("Guide", listOf(
+                Section("How it works", "Block the Mimic's escape route and blow up the board to capture it."),
+                Section("Bombs", "The number of bombs is limited. If you run out before the Mimic is captured, it gets away."),
+                Section("Capture Coins", "A captured Mimic gives Capture Coins. The amount depends on how many boards you used."),
+            )),
+            GuideTab("Tips", listOf(
+                Section("Block before you bomb", "Close the escape route first. A bomb is only well spent when the Mimic has nowhere to go."),
+                Section("Count your bombs", "Check how many are left before each one, and keep one for the capture itself."),
+            )),
+        ),
+    )
+
+    val findAHero = Event(
+        id = "find-a-hero", name = "Find a Hero", subtitle = "Follow the hero card", color = 0xFF6FB4FF.toInt(),
+        icon = R.drawable.ic_hero, tool = null,
+        tabs = listOf(
+            GuideTab("Guide", listOf(
+                Section("How it works", "The cards are shuffled. Follow the hero card and pick it out again."),
+                Section("Three rounds", "Find the hero card in all three rounds to collect Finder's Coins, which you exchange for rewards."),
+                Section("If you miss", "You also get rewards when you fail."),
+            )),
+            GuideTab("Tips", listOf(
+                Section("Watch one card only", "Keep your eyes on the hero card and ignore the others."),
+                Section("Slow it down", "The event has a speed control. Use the slowest speed."),
+                Section("Save up before it starts", "Pet summons and Torches are used for the event missions, so keep them until it begins."),
+            )),
+        ),
+    )
+
+    val treasureExcavation = Event(
+        id = "treasure-excavation", name = "Treasure Excavation", subtitle = "Upgrade the vault with keys", color = 0xFFFFD65C.toInt(),
+        icon = R.drawable.ic_key, tool = null,
+        tabs = listOf(
+            GuideTab("Guide", listOf(
+                Section("How it works", "Collect keys, upgrade the vault and unlock its rewards."),
+            )),
+            GuideTab("Tips", listOf(
+                Section("Nothing to save up", "You don't need to save resources before this event."),
+            )),
+        ),
+    )
+
+    val events = listOf(luckyPuzzle, petMemory, magicBingo, mimicCapture, findAHero, treasureExcavation)
 
     fun event(id: String?) = events.firstOrNull { it.id == id }
 }

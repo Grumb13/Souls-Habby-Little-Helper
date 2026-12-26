@@ -15,11 +15,15 @@ import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.grumb13.soulshelper.Event
 import dev.grumb13.soulshelper.R
 import dev.grumb13.soulshelper.Ui
 import dev.grumb13.soulshelper.Ui.dp
+import dev.grumb13.soulshelper.game.BingoGrid
 import dev.grumb13.soulshelper.game.Board
 import dev.grumb13.soulshelper.game.BoardGrid
+import dev.grumb13.soulshelper.game.PetGrid
+import dev.grumb13.soulshelper.game.PetMemory
 import dev.grumb13.soulshelper.game.Shape
 import dev.grumb13.soulshelper.game.Suggestion
 import kotlin.math.sin
@@ -36,7 +40,15 @@ class BubbleView(ctx: Context) : View(ctx) {
 
     private val logo = ctx.getDrawable(R.drawable.logo)!!
     private val cross = ctx.getDrawable(R.drawable.ic_close)!!.mutate().apply { setTint(Color.WHITE) }
-    private val badgeIcon = ctx.getDrawable(R.drawable.ic_lucky)!!.mutate().apply { setTint(0xFF3FE0C5.toInt()) }
+    private var badgeColor = 0xFF3FE0C5.toInt()
+    private var badgeIcon = ctx.getDrawable(R.drawable.ic_lucky)!!.mutate().apply { setTint(badgeColor) }
+
+    /** Det lille mærke viser det kørende værktøjs ikon. */
+    fun setBadge(ev: Event) {
+        badgeColor = ev.color
+        badgeIcon = context.getDrawable(ev.icon)!!.mutate().apply { setTint(ev.color) }
+        invalidate()
+    }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var phase = 0f
     private var anim: ValueAnimator? = null
@@ -101,7 +113,7 @@ class BubbleView(ctx: Context) : View(ctx) {
             p.color = Ui.BG; c.drawCircle(bx, by, br + context.dp(2f), p)
             val s = (br * 0.62f).toInt()
             badgeIcon.setBounds((bx - s).toInt(), (by - s).toInt(), (bx + s).toInt(), (by + s).toInt()); badgeIcon.draw(c)
-            p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(1f); p.color = 0xCC3FE0C5.toInt()
+            p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(1f); p.color = Ui.withAlpha(badgeColor, 0xCC)
             c.drawCircle(bx, by, br - context.dp(0.5f), p)
             p.style = Paint.Style.FILL
         }
@@ -120,10 +132,31 @@ class MarkView(ctx: Context) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val loc = IntArray(2)
 
-    fun clear() { grid = null; sug = null; calibrating = false; stopAnim(); invalidate() }
+    private var petGrid: PetGrid? = null
+    private var pets: PetMemory.State? = null
+
+    /** Pet Memory: samme tal og farve på to kort = et par. */
+    fun showPets(g: PetGrid, ox: Float, oy: Float, st: PetMemory.State) {
+        clear()
+        petGrid = g; pets = st; this.ox = ox; this.oy = oy
+        if (st.phase == PetMemory.Phase.PLAY && st.next >= 0) startAnim(1400, true)
+    }
+
+    private var bingoGrid: BingoGrid? = null
+    private var bingoCell = 0
+
+    /** Magic Bingo: feltet, der skal åbnes. */
+    fun showBingo(g: BingoGrid, ox: Float, oy: Float, cell: Int) {
+        clear()
+        bingoGrid = g; bingoCell = cell; this.ox = ox; this.oy = oy
+        startAnim(1400, true)
+    }
+
+    fun clear() { bingoGrid = null; petGrid = null; pets = null; grid = null; sug = null; calibrating = false; stopAnim(); invalidate() }
 
     fun showCalibration(g: BoardGrid, ox: Float, oy: Float) {
-        grid = g; this.ox = ox; this.oy = oy; sug = null; calibrating = true
+        clear()
+        grid = g; this.ox = ox; this.oy = oy; calibrating = true
         startAnim(1000, false)
     }
 
@@ -147,12 +180,56 @@ class MarkView(ctx: Context) : View(ctx) {
     override fun onDetachedFromWindow() { stopAnim(); super.onDetachedFromWindow() }
 
     override fun onDraw(c: Canvas) {
-        val g = grid ?: return
+        val pg = petGrid
+        val g = grid
+        val bg = bingoGrid
+        if (g == null && pg == null && bg == null) return
         getLocationOnScreen(loc)
         c.save()
         c.translate(ox - loc[0], oy - loc[1])
-        if (calibrating) drawCalibration(c, g) else drawSuggestion(c, g)
+        if (bg != null) drawBingo(c, bg) else if (pg != null) drawPets(c, pg) else if (g == null) Unit else if (calibrating) drawCalibration(c, g) else drawSuggestion(c, g)
         c.restore()
+    }
+
+    private fun drawBingo(c: Canvas, g: BingoGrid) {
+        val x = g.x(bingoCell); val y = g.y(bingoCell); val h = g.half
+        tileMark(c, x, y, h, 7f * g.scale)
+        tapDot(c, x, y)
+    }
+
+    private fun drawPets(c: Canvas, g: PetGrid) {
+        val st = pets ?: return
+        val hw = g.cardW / 2; val hh = g.cardH / 2; val rad = 8f * g.scale
+        val play = st.phase == PetMemory.Phase.PLAY
+        for (i in 0 until PetGrid.CARDS) {
+            val n = st.pair[i]
+            if (n < 0 || i in st.done) continue
+            val x = g.x(i); val y = g.y(i); val col = PET_COLORS[n % PET_COLORS.size]
+            // Er det ene kort vendt, fremhæves kun makkeren.
+            val hot = play && (if (st.partner >= 0) i == st.partner else n == st.next)
+            p.shader = null; p.style = Paint.Style.STROKE
+            p.strokeWidth = context.dp(if (hot) 3.5f else 2f)
+            p.color = Ui.withAlpha(col, if (hot || !play) 255 else 150)
+            c.drawRoundRect(x - hw, y - hh, x + hw, y + hh, rad, rad, p)
+            if (hot) {
+                val o = context.dp(5f) * t
+                p.color = Ui.withAlpha(col, ((1f - t) * 220).toInt())
+                c.drawRoundRect(x - hw - o, y - hh - o, x + hw + o, y + hh + o, rad + o, rad + o, p)
+            }
+            // Tallet sidder i hjørnet, så motivet stadig kan ses.
+            val br = (if (hot) 15f else 12f) * g.scale
+            val bx = x - hw + br * 0.9f; val by = y - hh + br * 0.9f
+            p.style = Paint.Style.FILL
+            p.color = 0xE60B0B1A.toInt(); c.drawCircle(bx, by, br + context.dp(1.5f), p)
+            p.color = col; c.drawCircle(bx, by, br, p)
+            p.color = 0xFF0B0B1A.toInt(); p.textAlign = Paint.Align.CENTER; p.typeface = Ui.HEAVY; p.textSize = br * 1.35f
+            c.drawText("${n + 1}", bx, by - (p.ascent() + p.descent()) / 2, p)
+        }
+    }
+
+    private companion object {
+        /** Seks tydeligt forskellige farver; tallet gælder også uden farvesyn. */
+        val PET_COLORS = intArrayOf(0xFFFFD65C.toInt(), 0xFF33D3EE.toInt(), 0xFFFF7AC6.toInt(), 0xFF7CF08A.toInt(), 0xFFFF9A4D.toInt(), 0xFFC9B3FF.toInt())
     }
 
     private fun drawCalibration(c: Canvas, g: BoardGrid) {
@@ -195,14 +272,7 @@ class MarkView(ctx: Context) : View(ctx) {
                 for (r in 0 until Board.N) for (col in 0 until Board.N) {
                     if (s.newCells and Board.bit(r, col) == 0) continue
                     val x = g.cx(col); val y = g.cy(r)
-                    p.style = Paint.Style.FILL
-                    p.color = Color.BLACK   // fuld alfa, ellers arver shaderen forrige farves gennemsigtighed
-                    p.shader = LinearGradient(x - h, y - h, x + h, y + h, intArrayOf(0x668B5CFF, 0x6633D3EE), null, Shader.TileMode.CLAMP)
-                    c.drawRoundRect(x - h, y - h, x + h, y + h, g.tileRadius, g.tileRadius, p)
-                    p.shader = null
-                    p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(2f); p.color = 0xE6AAEBFF.toInt()
-                    val i = p.strokeWidth / 2
-                    c.drawRoundRect(x - h + i, y - h + i, x + h - i, y + h - i, g.tileRadius, g.tileRadius, p)
+                    tileMark(c, x, y, h, g.tileRadius)
                 }
                 tapDot(c, g.cx(s.col), g.cy(s.row))
                 if (s.useHold) ring(c, g.refX(191f), g.refY(928f), 17f * g.scale)
@@ -214,6 +284,18 @@ class MarkView(ctx: Context) : View(ctx) {
             }
             else -> Unit
         }
+    }
+
+    /** Et markeret felt: [h] er den halve sidelængde. */
+    private fun tileMark(c: Canvas, x: Float, y: Float, h: Float, rad: Float) {
+        p.style = Paint.Style.FILL
+        p.color = Color.BLACK   // fuld alfa, ellers arver shaderen forrige farves gennemsigtighed
+        p.shader = LinearGradient(x - h, y - h, x + h, y + h, intArrayOf(0x668B5CFF, 0x6633D3EE), null, Shader.TileMode.CLAMP)
+        c.drawRoundRect(x - h, y - h, x + h, y + h, rad, rad, p)
+        p.shader = null
+        p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(2f); p.color = 0xE6AAEBFF.toInt()
+        val i = p.strokeWidth / 2
+        c.drawRoundRect(x - h + i, y - h + i, x + h - i, y + h - i, rad, rad, p)
     }
 
     private fun tapDot(c: Canvas, x: Float, y: Float) {

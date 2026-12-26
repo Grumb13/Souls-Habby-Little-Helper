@@ -199,7 +199,6 @@ class MainActivity : Activity() {
                 setPadding(dp(if (ban != null) 0 else 12), dp(10), dp(10), dp(10))
                 background = when {
                     ban != null -> Ui.bannerCard(this@MainActivity, ban, 0xFF18182E.toInt(), 18f, 0x553FE0C5)
-                    ev.template -> Ui.rounded(this@MainActivity, 0, 18f, 0x40A096FF, 1.5f)
                     else -> Ui.rounded(this@MainActivity, Ui.CARD, 18f, 0x0AFFFFFF)
                 }
                 setOnClickListener { openEvent = ev; eventTab = 0; render() }
@@ -210,7 +209,7 @@ class MainActivity : Activity() {
             col.addView(Ui.text(this, ev.subtitle, 11.5f, Ui.MUTED).apply { setPadding(0, dp(3), 0, 0) })
             row.addView(col, Ui.lp(0, -2, 1f).apply { marginStart = dp(if (ban != null) 104 else 12) })
             val kind = if (ev.tool != null) "GUIDE + TOOL" else "GUIDE"
-            row.addView(Ui.text(this, if (ev.template) "TEMPLATE" else kind, 9.5f, if (ev.tool != null) Ui.CYAN else Ui.MUTED, Ui.HEAVY).apply {
+            row.addView(Ui.text(this, kind, 9.5f, if (ev.tool != null) Ui.CYAN else Ui.MUTED, Ui.HEAVY).apply {
                 letterSpacing = 0.06f; setPadding(dp(8), dp(4), dp(8), dp(4))
                 background = Ui.rounded(this@MainActivity, if (ev.tool != null) 0x2233D3EE else 0x12FFFFFF, 8f)
             })
@@ -251,22 +250,12 @@ class MainActivity : Activity() {
         }
 
         val t = ev.tabs[eventTab.coerceIn(0, ev.tabs.size - 1)]
-        if (t.sections.any { it.sources.isNotEmpty() }) legend()
         t.sections.forEach { body.addView(Ui.section(this, it)) }
         if (t.showShapes) shapes()
 
         ev.tool?.let { tool ->
             body.addView(Ui.button(this, "Start helper in bubble") { startTool(tool) }, Ui.lp().apply { topMargin = dp(8) })
         }
-    }
-
-    private fun legend() {
-        val row = Ui.horizontal(this).apply { setPadding(dp(2), 0, 0, dp(10)) }
-        listOf(Source.GAME to "in-game Tips", Source.OURS to "our advice", Source.UNVERIFIED to "not confirmed").forEach { (s, d) ->
-            row.addView(Ui.tag(this, s))
-            row.addView(Ui.text(this, d, 11f, Ui.MUTED).apply { setPadding(dp(5), 0, dp(10), 0) })
-        }
-        body.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
     }
 
     private fun shapes() {
@@ -329,7 +318,14 @@ class MainActivity : Activity() {
         card.addView(Ui.button(this, "Start in bubble") { startTool(ToolId.LUCKY) }, Ui.lp().apply { topMargin = dp(8) })
         body.addView(card)
 
-        body.addView(Ui.caption(this, "Guides in the bubble"))
+        fun simpleTool(e: Event, sub: String, id: ToolId) = body.addView(Ui.group(this,
+            Ui.row(this, e.name, sub, Ui.button(this, "Start", small = true) { startTool(id) }),
+            Ui.row(this, "Show in bubble", null, Ui.Switch(this, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) })), Ui.lp().apply { topMargin = dp(8) })
+        simpleTool(Content.petMemory, "Remembers the cards. Start it before the round", ToolId.PETS)
+        simpleTool(Content.magicBingo, "Marks the best slot to open each turn", ToolId.BINGO)
+
+        // Værktøjerne har deres egen kontakt ovenfor.
+        body.addView(Ui.caption(this, "Show in the bubble"))
         val rows = Content.events.filter { it.tool == null }.map { e ->
             Ui.row(this, e.name, "Opens a small guide card over the game", Ui.Switch(this, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) })
         }

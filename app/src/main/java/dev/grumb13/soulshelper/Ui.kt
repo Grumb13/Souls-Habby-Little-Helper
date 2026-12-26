@@ -171,12 +171,6 @@ object Ui {
         layoutParams = LinearLayout.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp))
     }
 
-    fun tag(ctx: Context, src: Source) = text(ctx, src.label, 9.5f, src.color, HEAVY).apply {
-        letterSpacing = 0.06f
-        setPadding(ctx.dp(7), ctx.dp(3), ctx.dp(7), ctx.dp(3))
-        background = rounded(ctx, withAlpha(src.color, 0x26), 7f)
-    }
-
     fun vertical(ctx: Context) = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     fun horizontal(ctx: Context) = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
 
@@ -333,14 +327,11 @@ object Ui {
         setPadding(ctx.dp(6), ctx.dp(16), ctx.dp(6), ctx.dp(6))
     }
 
-    /** Guide-afsnit: titel, kilde-mærker og brødtekst. */
+    /** Guide-afsnit: titel og brødtekst. */
     fun section(ctx: Context, s: Section): View = vertical(ctx).apply {
         background = rounded(ctx, CARD, 18f, 0x0AFFFFFF)
         setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))
-        val head = horizontal(ctx)
-        head.addView(text(ctx, s.title, 13.5f, ON, BOLD))
-        s.sources.forEach { head.addView(tag(ctx, it), lp(ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ctx.dp(8) }) }
-        addView(head)
+        addView(text(ctx, s.title, 13.5f, ON, BOLD))
         addView(text(ctx, s.body, 12.5f, 0xFFC3C0DE.toInt()).apply { setPadding(0, ctx.dp(5), 0, 0) })
         layoutParams = lp().apply { bottomMargin = ctx.dp(8) }
     }

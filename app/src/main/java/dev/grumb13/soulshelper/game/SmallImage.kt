@@ -1,0 +1,41 @@
+package dev.grumb13.soulshelper.game
+
+import kotlin.math.abs
+import kotlin.math.max
+
+/** Skærmbilledet i lille udgave (ca. [target] px bredt) med summer, så et rektangels middelfarve er gratis. */
+internal class SmallImage(px: Pixels, target: Float = 270f) {
+    val factor = max(1, Math.round(px.width / target))
+    val w = px.width / factor
+    val h = px.height / factor
+    private val sum = Array(3) { IntArray((w + 1) * (h + 1)) }
+
+    init {
+        val n = factor * factor
+        for (y in 0 until h) {
+            val row = IntArray(3)
+            for (x in 0 until w) {
+                var r = 0; var g = 0; var b = 0
+                for (dy in 0 until factor) {
+                    var i = (y * factor + dy) * px.width + x * factor
+                    repeat(factor) { val p = px.argb[i++]; r += (p shr 16) and 0xff; g += (p shr 8) and 0xff; b += p and 0xff }
+                }
+                row[0] += r / n; row[1] += g / n; row[2] += b / n
+                val at = (y + 1) * (w + 1) + x + 1
+                for (ch in 0 until 3) sum[ch][at] = sum[ch][at - w - 1] + row[ch]
+            }
+        }
+    }
+
+    /** Middelværdi af farvekanal [ch] i rektanglet (mindst én pixel, klippet til billedet). */
+    fun mean(ch: Int, l: Float, t: Float, r: Float, b: Float): Int {
+        val x0 = Math.round(l).coerceIn(0, w - 1); val x1 = Math.round(r).coerceIn(x0 + 1, w)
+        val y0 = Math.round(t).coerceIn(0, h - 1); val y1 = Math.round(b).coerceIn(y0 + 1, h)
+        val s = sum[ch]; val k = w + 1
+        return (s[y1 * k + x1] - s[y0 * k + x1] - s[y1 * k + x0] + s[y0 * k + x0]) / ((x1 - x0) * (y1 - y0))
+    }
+
+    /** Farveforskel mellem to lige store rektangler. */
+    fun diff(l: Float, t: Float, r: Float, b: Float, dx: Float, dy: Float): Int =
+        (0 until 3).sumOf { abs(mean(it, l, t, r, b) - mean(it, l + dx, t + dy, r + dx, b + dy)) } / 3
+}
