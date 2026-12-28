@@ -62,13 +62,15 @@ class CollageStore(private val ctx: Context) {
         val sizes = teams.flatMap { state.team(it) }.associateWith { s -> state.shot(s)?.let { size(it) } }
         val widest = sizes.values.mapNotNull { it?.first }.maxOrNull() ?: throw IOException("no pictures")
         var w = minOf(widest, MAX_W).toFloat()
-        CollageRenderer.layout(state, style, w, teams) { sizes[it] }.let { w *= minOf(1f, CollageLayout.MAX_SIDE / maxOf(it.width, it.height)) }
+        CollageRenderer.layout(state, style, w, teams) { sizes[it] }.let { w *= CollageLayout.shrink(it.width, it.height) }
         while (true) {
             val l = CollageRenderer.layout(state, style, w, teams) { sizes[it] }
             val out = try { Bitmap.createBitmap(l.width.toInt(), l.height.toInt(), Bitmap.Config.ARGB_8888) }
                 catch (e: OutOfMemoryError) { if (w < 400) throw e; w /= 2; continue }
             try {
-                CollageRenderer.draw(Canvas(out), l, style.crop, { s -> state.shot(s)?.let { BitmapFactory.decodeFile(file(it).path) } }) { it.recycle() }
+                CollageRenderer.draw(Canvas(out), l, style.crop, { s -> state.shot(s)?.let { id ->
+                    BitmapFactory.decodeFile(file(id).path, BitmapFactory.Options().apply { inSampleSize = CollageLayout.sample(sizes[s]?.first ?: 0, w) })
+                } }) { it.recycle() }
                 return publish(out, name)
             } finally { out.recycle() }
         }

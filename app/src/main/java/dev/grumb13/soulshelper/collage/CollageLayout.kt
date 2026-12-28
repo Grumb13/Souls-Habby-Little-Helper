@@ -22,8 +22,14 @@ class CollageLayout private constructor(val width: Float, val height: Float, val
     }
 
     companion object {
-        /** Hele collagen er højst så lang på den længste side; ellers gør fx Discord den mindre og utydelig. */
-        const val MAX_SIDE = 4096f
+        /** Et gemt billede er højst så langt på den længste side: den almindelige størrelse i collage-apps, og stor nok til en skærm. */
+        const val MAX_SIDE = 2048f
+
+        /** Så meget skal en collage på [w] x [h] gøres mindre for at holde [MAX_SIDE]. Aldrig større. */
+        fun shrink(w: Float, h: Float) = minOf(1f, MAX_SIDE / maxOf(w, h))
+
+        /** Hent billedet så mange gange mindre (1, 2, 4 …), men aldrig smallere end [to]. Tegnes det over 2 gange mindre på én gang, bliver tekst grynet. */
+        fun sample(from: Int, to: Float): Int { var n = 1; while (from / (n * 2) >= to) n *= 2; return n }
 
         /** Så mange hold i hver række. Fast for hvert antal, så der intet er at vælge. */
         fun rows(teams: Int, gear: Boolean): List<Int> = when {

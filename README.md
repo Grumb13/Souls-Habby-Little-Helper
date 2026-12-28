@@ -34,7 +34,7 @@ All 6 event tools run on your phone. Their logic was tested in **70,000+ simulat
 
 </details>
 
-**Screenshot** isn't tied to an event. Take one picture of the game, or make a **team collage**: photograph up to 5 teams, with or without gear, and get them as one picture. You switch team in the game yourself and tap the camera; swap, retake, crop and share afterwards. Share it as one picture, or as one per team when there are many.
+**Screenshot** isn't tied to an event. Take one picture of the game, or make a **team collage**: photograph up to 5 teams, with or without gear, and get them as one picture. You switch team in the game yourself and tap the camera; swap, retake, crop and share afterwards. Share it as one picture, or as one per team when there are many. Collage pictures are at most 2048 pixels on the longest side, so they are quick to send.
 
 *More events will be added over time.*
 

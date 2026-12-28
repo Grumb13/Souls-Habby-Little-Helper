@@ -124,6 +124,22 @@ class CollageTest {
         }
     }
 
+    @Test fun savedPictureIsNeverTooLarge() {
+        for (n in 1..5) for (pages in listOf(listOf(0), listOf(0, 1))) for (r in listOf(2.2f, 1.04f)) {
+            fun at(w: Float) = CollageLayout.of((0 until n).toList(), pages, { r }, true, w)
+            val k = at(1080f).let { CollageLayout.shrink(it.width, it.height) }
+            val l = at(1080f * k)
+            assertTrue("$n hold", maxOf(l.width, l.height) <= CollageLayout.MAX_SIDE + 0.5f); assertTrue(k <= 1f)
+        }
+        assertEquals(1f, CollageLayout.shrink(900f, 1200f), 0f)      // små billeder gøres aldrig større
+    }
+
+    @Test fun picturesAreNeverLoadedTooSmall() {
+        assertEquals(1, CollageLayout.sample(1080, 1080f)); assertEquals(1, CollageLayout.sample(1080, 541f))
+        assertEquals(2, CollageLayout.sample(1080, 540f)); assertEquals(2, CollageLayout.sample(1080, 290f)); assertEquals(4, CollageLayout.sample(1080, 200f))
+        assertEquals(1, CollageLayout.sample(0, 500f))
+    }
+
     @Test fun gearStandsRightOfItsTeam() {
         val l = CollageLayout.of(listOf(0, 1, 3), listOf(0, 1), { 2f }, true, 1080f)      // hold 3 er tomt og udeladt
         val at = l.cells.associateBy { it.slot }
