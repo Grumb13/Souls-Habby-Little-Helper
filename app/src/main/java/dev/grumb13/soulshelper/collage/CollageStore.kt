@@ -48,26 +48,39 @@ class CollageStore(private val ctx: Context) {
     /** Sletter alle billeder, der ikke bruges mere. */
     fun clean(keep: Set<Long>) { dir.listFiles()?.forEach { if (it.name.substringBefore('.').toLongOrNull() !in keep) it.delete() } }
 
-    /** Tegner collagen og lægger den i Galleri. Er der for lidt hukommelse, prøves en mindre udgave. */
-    fun export(state: CollageState, style: CollageStyle): Uri {
-        val sizes = state.slots.associateWith { s -> state.shot(s)?.let { size(it) } }
+    /** Lægger collagen i Galleri, samlet eller (med [split]) som ét billede pr. hold. Enten kommer alle med, eller ingen. */
+    fun export(state: CollageState, style: CollageStyle, split: Boolean): List<Uri> {
+        val done = ArrayList<Uri>()
+        try {
+            if (split) for (t in state.filled) done += draw(state, style, listOf(t), "Team ${t + 1}") else done += draw(state, style, state.filled, "Team Collage")
+            return done
+        } catch (e: Throwable) { done.forEach { delete(it) }; throw e }
+    }
+
+    /** Er der for lidt hukommelse, prøves en mindre udgave. */
+    private fun draw(state: CollageState, style: CollageStyle, teams: List<Int>, name: String): Uri {
+        val sizes = teams.flatMap { state.team(it) }.associateWith { s -> state.shot(s)?.let { size(it) } }
         val widest = sizes.values.mapNotNull { it?.first }.maxOrNull() ?: throw IOException("no pictures")
         var w = minOf(widest, MAX_W).toFloat()
+        CollageRenderer.layout(state, style, w, teams) { sizes[it] }.let { w *= minOf(1f, CollageLayout.MAX_SIDE / maxOf(it.width, it.height)) }
         while (true) {
-            val l = CollageRenderer.layout(state, style, w) { sizes[it] }
+            val l = CollageRenderer.layout(state, style, w, teams) { sizes[it] }
             val out = try { Bitmap.createBitmap(l.width.toInt(), l.height.toInt(), Bitmap.Config.ARGB_8888) }
                 catch (e: OutOfMemoryError) { if (w < 400) throw e; w /= 2; continue }
             try {
                 CollageRenderer.draw(Canvas(out), l, style.crop, { s -> state.shot(s)?.let { BitmapFactory.decodeFile(file(it).path) } }) { it.recycle() }
-                return publish(out)
+                return publish(out, name)
             } finally { out.recycle() }
         }
     }
 
-    private fun publish(b: Bitmap): Uri {
+    private fun delete(uri: Uri) { runCatching { ctx.contentResolver.delete(uri, null, null) } }
+
+    /** Lægger et billede i Galleri under Pictures/Souls Helper. */
+    fun publish(b: Bitmap, name: String): Uri {
         val cr = ctx.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "Team Collage ${java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss", java.util.Locale.US).format(java.util.Date())}.jpg")
+            put(MediaStore.Images.Media.DISPLAY_NAME, "$name ${java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss", java.util.Locale.US).format(java.util.Date())}.jpg")
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Souls Helper")
             put(MediaStore.Images.Media.IS_PENDING, 1)      // først synlig, når den er skrevet færdig
@@ -77,7 +90,7 @@ class CollageStore(private val ctx: Context) {
             (cr.openOutputStream(uri) ?: throw IOException("open")).use { if (!b.compress(Bitmap.CompressFormat.JPEG, 93, it)) throw IOException("compress") }
             cr.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
             return uri
-        } catch (e: Throwable) { runCatching { cr.delete(uri, null, null) }; throw e }
+        } catch (e: Throwable) { delete(uri); throw e }
     }
 
     /** Ligger den gemte collage der stadig? Spilleren kan have slettet den i Galleri. */

@@ -42,18 +42,21 @@ class Prefs(ctx: Context) {
         else if (g != savedGrid(t)) sp.edit().putString("calib_${t.name}", g.encode()).apply()
     }
 
-    // Team Collage: valgene huskes til næste gang. Tilstanden er billedernes numre og pladser (CollageState).
-    var collageDown by flag("collage_down", false)
+    // Screenshot, holdcollagen: valgene huskes til næste gang. Tilstanden er billedernes numre og pladser (CollageState).
     var collageNames by flag("collage_names", true)
     var collageCrop by flag("collage_crop", false)
     var collageBarBottom by flag("collage_bar_bottom", false)
+    /** Del som ét billede pr. hold. Null: ikke valgt endnu, så antallet af hold afgør det. */
+    var collageSplit: Boolean?
+        get() = if (sp.contains("collage_split")) sp.getBoolean("collage_split", false) else null
+        set(v) = sp.edit().apply { if (v == null) remove("collage_split") else putBoolean("collage_split", v) }.apply()
     var collageState: String?
         get() = sp.getString("collage_state", null)
         set(v) = sp.edit().putString("collage_state", v).apply()
     /** 0-3: hold top, hold bund, gear top, gear bund (procent). */
     fun collageCut(i: Int) = sp.getInt("collage_cut_$i", 0)
     fun setCollageCut(i: Int, v: Int) = sp.edit().putInt("collage_cut_$i", v).apply()
-    fun collageStyle() = CollageStyle(collageDown, collageNames, Crop(collageCrop, IntArray(4) { collageCut(it) }))
+    fun collageStyle() = CollageStyle(collageNames, Crop(collageCrop, IntArray(4) { collageCut(it) }))
 
     val luckyTarget get() = if (luckyFull) 25 else 20
     val bubbleDp get() = intArrayOf(44, 52, 60)[bubbleSize.coerceIn(0, 2)]

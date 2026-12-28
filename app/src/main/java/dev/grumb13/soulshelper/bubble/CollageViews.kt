@@ -15,23 +15,30 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import dev.grumb13.soulshelper.Ui
 import dev.grumb13.soulshelper.Ui.dp
+import dev.grumb13.soulshelper.collage.CollageLayout
 import dev.grumb13.soulshelper.collage.CollageRenderer
 import dev.grumb13.soulshelper.collage.CollageState
 import dev.grumb13.soulshelper.collage.CollageStyle
 import dev.grumb13.soulshelper.collage.Slot
 import kotlin.math.hypot
 
-/** Lille tegning af de to måder at stille billederne op på: grøn = hold, blå = gear. */
+/** Lille tegning af collagen for det valgte antal hold: grøn = hold, blå = gear. Følger målene i [CollageLayout]. */
 @SuppressLint("ViewConstructor")
-class LayoutIcon(ctx: Context, private val down: Boolean) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+class LayoutSketch(ctx: Context, teams: Int, private val gear: Boolean, ratio: Float) : View(ctx) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Ui.HEAVY }
+    private val layout = CollageLayout.of((0 until teams).toList(), if (gear) listOf(0, 1) else listOf(0), { ratio }, false, 300f)
+
+    init { contentDescription = CollageLayout.rows(teams, gear).joinToString(", then ", "Layout: ") { "$it in a row" } }
 
     override fun onDraw(c: Canvas) {
-        val u = minOf(width / 36f, height / 34f)
-        for (i in 0..2) for (g in 0..1) {
-            val x = if (down) g * 18f else i * 12f; val y = if (down) i * 11.5f else g * 17f
-            p.color = if (g == 0) 0xFFA6E36B.toInt() else 0xFF6FB4FF.toInt()
-            c.drawRoundRect((x + 1) * u, (y + 1) * u, (x + if (down) 16 else 10) * u, (y + if (down) 10 else 15) * u, 2 * u, 2 * u, p)
+        val k = minOf(width / layout.width, height / layout.height)
+        c.translate((width - layout.width * k) / 2, (height - layout.height * k) / 2)
+        for (cell in layout.cells) {
+            p.color = if (cell.slot.page == 0) 0xFFA6E36B.toInt() else 0xFF6FB4FF.toInt()
+            c.drawRoundRect(cell.x * k, cell.y * k, (cell.x + cell.w) * k, (cell.y + cell.h) * k, context.dp(3f), context.dp(3f), p)
+            if (cell.slot.page > 0) continue
+            p.color = Ui.BG; p.textSize = minOf(context.dp(16f), cell.w * k * 0.8f)
+            c.drawText("${cell.slot.team + 1}", (cell.x + cell.w / 2) * k, (cell.y + cell.h / 2) * k + p.textSize * 0.36f, p)
         }
     }
 }

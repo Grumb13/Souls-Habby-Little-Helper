@@ -207,8 +207,8 @@ object Content {
 
     val events = listOf(luckyPuzzle, petMemory, magicBingo, mimicCapture, sweetGift, findAHero, treasureExcavation)
 
-    /** Team Collage hører ikke til et event og har ingen guide: kun i hjulet, under Tools og på testbænken. */
-    val collage = Event("team-collage", "Team Collage", "Your teams and gear in one picture", 0xFFA6E36B.toInt(), R.drawable.ic_collage, ToolId.COLLAGE, emptyList())
+    /** Screenshot hører ikke til et event og har ingen guide: kun i hjulet, under Tools og på testbænken. */
+    val collage = Event("team-collage", "Screenshot", "One picture or a team collage", 0xFFA6E36B.toInt(), R.drawable.ic_collage, ToolId.COLLAGE, emptyList())
 
     val wheel = events + collage
     val tools = wheel.filter { it.tool != null }

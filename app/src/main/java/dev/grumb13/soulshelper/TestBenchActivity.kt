@@ -1023,7 +1023,7 @@ private class SweetBenchView(ctx: Context, private val onStatus: (String) -> Uni
     }
 }
 
-// ------------------------------------------------------------------ 7. Team Collage
+// ------------------------------------------------------------------ 7. Screenshot
 
 /** Fem hold med hver en holdside og en gearside. Farve og tal er forskellige, så forbyttede billeder ses med det samme. */
 private class TeamBenchView(ctx: Context, private val onStatus: (String) -> Unit) : BenchView(ctx) {

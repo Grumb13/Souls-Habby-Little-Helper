@@ -34,7 +34,7 @@ All 6 event tools run on your phone. Their logic was tested in **70,000+ simulat
 
 </details>
 
-**Team Collage** isn't tied to an event: photograph up to 5 teams, with or without gear, and get them as one picture. You switch team in the game yourself and tap the camera; swap, retake, crop and share afterwards.
+**Screenshot** isn't tied to an event. Take one picture of the game, or make a **team collage**: photograph up to 5 teams, with or without gear, and get them as one picture. You switch team in the game yourself and tap the camera; swap, retake, crop and share afterwards. Share it as one picture, or as one per team when there are many.
 
 *More events will be added over time.*
 
@@ -44,7 +44,7 @@ All 6 event tools run on your phone. Their logic was tested in **70,000+ simulat
 
 - **No auto-tapping:** Uses Android's **Accessibility Service** only to read the game window and draw hint overlays. It has **no gesture permission** and never sends input.
 - **Screen recording (Find a Hero only):** Needs 30–60 fps to follow moving cards, so it uses Android's `MediaProjection` while active (Android prompts you every time). Frames stay in RAM and are never saved. This is the sole reason for the foreground service permissions.
-- **Saved pictures (Team Collage only):** A picture is saved only when you tap the camera. The single pictures stay in the app's private storage until you save the collage or start over. The finished collage goes to your Gallery (`Pictures/Souls Helper`), also when you tap Share.
+- **Saved pictures (Screenshot only):** A picture is saved only when you ask for it. A single screenshot goes straight to your Gallery (`Pictures/Souls Helper`). Pictures for a collage stay in the app's private storage until you save the collage or start over. The finished collage goes to your Gallery, also when you tap Share.
 - **100 % offline:** Zero network permissions, zero telemetry, zero external dependencies. Everything runs on your phone.
 
 ---

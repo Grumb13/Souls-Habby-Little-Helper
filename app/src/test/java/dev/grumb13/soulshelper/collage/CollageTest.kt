@@ -108,20 +108,35 @@ class CollageTest {
         for (t in l.labels) for (c in l.cells) assertFalse("navn oven i billede", t.y > c.y && t.y < c.y + c.h && t.x >= c.x && t.x < c.x + c.w)
     }
 
-    @Test fun bothLayoutsFitForEveryCount() {
-        for (n in 1..5) for (pages in listOf(listOf(0), listOf(0, 1))) for (down in listOf(false, true)) for (names in listOf(false, true)) {
-            val l = CollageLayout.of((0 until n).toList(), pages, { if (it == 0) 2.2f else 1.5f }, down, names, 1080f)
+    @Test fun rowsForEveryCount() {
+        assertEquals(listOf(listOf(1), listOf(2), listOf(2, 1), listOf(2, 2), listOf(2, 2, 1)), (1..5).map { CollageLayout.rows(it, true) })
+        assertEquals(listOf(listOf(1), listOf(2), listOf(3), listOf(4), listOf(3, 2)), (1..5).map { CollageLayout.rows(it, false) })
+    }
+
+    @Test fun layoutFitsForEveryCount() {
+        for (n in 1..5) for (pages in listOf(listOf(0), listOf(0, 1))) for (names in listOf(false, true)) for (r in listOf(2.2f, 1.04f)) {
+            val l = CollageLayout.of((0 until n).toList(), pages, { if (it == 0) r else 1.5f }, names, 1080f)
             assertEquals(n * pages.size, l.cells.size); assertEquals(if (names) n else 0, l.labels.size)
             check(l)
+            // Målene følger billedbredden, så loftet i CollageStore rammer præcist.
+            val half = CollageLayout.of((0 until n).toList(), pages, { if (it == 0) r else 1.5f }, names, 540f)
+            assertEquals(l.width / 2, half.width, 0.1f); assertEquals(l.height / 2, half.height, 0.1f)
         }
     }
 
-    @Test fun directions() {
-        val a = CollageLayout.of(listOf(0, 1), listOf(0, 1), { 2f }, false, true, 1080f)
-        fun CollageLayout.at(t: Int, p: Int) = cells.first { it.slot == s(t, p) }
-        assertEquals(a.at(0, 0).y, a.at(1, 0).y); assertEquals(a.at(0, 0).x, a.at(0, 1).x); assertTrue(a.at(0, 1).y > a.at(0, 0).y)
-        val d = CollageLayout.of(listOf(0, 1), listOf(0, 1), { 2f }, true, true, 1080f)
-        assertEquals(d.at(0, 0).x, d.at(1, 0).x); assertEquals(d.at(0, 0).y, d.at(0, 1).y); assertTrue(d.at(1, 0).y > d.at(0, 0).y)
+    @Test fun gearStandsRightOfItsTeam() {
+        val l = CollageLayout.of(listOf(0, 1, 3), listOf(0, 1), { 2f }, true, 1080f)      // hold 3 er tomt og udeladt
+        val at = l.cells.associateBy { it.slot }
+        val row = listOf(s(0, 0), s(0, 1), s(1, 0), s(1, 1)).map { at.getValue(it) }
+        assertEquals(1, row.map { it.y }.distinct().size); assertEquals(row.map { it.x }.sorted(), row.map { it.x })
+        assertTrue("luften skal vise, hvad der hører sammen", row[2].x - row[1].x > row[1].x - row[0].x)
+        assertEquals(row[0].x, at.getValue(s(3, 0)).x); assertTrue(at.getValue(s(3, 0)).y > row[0].y + row[0].h)
+    }
+
+    @Test fun onlyTeamsWithPicturesAreFilled() {
+        val c = CollageState(4, true); assertTrue(c.filled.isEmpty())
+        c.aim(s(1, 1)); c.take(1); c.aim(s(3, 0)); c.take(2)
+        assertEquals(listOf(1, 3), c.filled)
     }
 
     @Test fun fitNeverStretches() {

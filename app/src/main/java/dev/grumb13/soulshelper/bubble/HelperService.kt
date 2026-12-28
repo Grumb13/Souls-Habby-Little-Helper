@@ -502,7 +502,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (tool == ToolId.COLLAGE) {
             val n = collage.taken
             stopTool()
-            if (n > 0) showHint("ok", "Team Collage", "Stopped", "$n picture${if (n > 1) "s are" else " is"} kept for later", action = "Continue") { startCollage() }
+            if (n > 0) showHint("ok", "Team collage", "Stopped", "$n picture${if (n > 1) "s are" else " is"} kept for later", action = "Continue") { startCollage() }
             return
         }
         val mem = pets?.takeIf { petAt != null }
@@ -547,7 +547,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         collage.refresh()
     }
 
-    // ------------------------------------------------------------------ Team Collage (resten ligger i CollageTool)
+    // ------------------------------------------------------------------ Screenshot og holdcollage (resten ligger i CollageTool)
 
     internal fun showSheet(card: View, onBack: () -> Unit): FrameLayout =
         scrim(card, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, 460).also { showLayer(it, onBack) }
@@ -562,7 +562,18 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     internal fun collageSaved() {
         if (pausedTool == ToolId.COLLAGE) { pausedTool = null; kept = null }
         if (tool == ToolId.COLLAGE) { closeLayer(); stopTool() }
-        if (tool == null && shouldShow()) showHint("ok", "Team Collage", "Saved to Gallery", "The single pictures are deleted again", action = "Make another") { startTool(ToolId.COLLAGE) }
+        if (tool == null && shouldShow()) showHint("ok", "Team collage", "Saved to Gallery", "The single pictures are deleted again", action = "Make another") { collage.openSetup() }
+    }
+
+    /** Ét skærmbillede ligger i Galleri. Kortet går væk af sig selv, så det ikke dækker spillet. */
+    internal fun screenshotSaved(share: () -> Unit) = screenshotHint("ok", "Saved to Gallery", "Pictures/Souls Helper", "Share") { hideHint(); share() }
+    internal fun screenshotFailed(title: String, sub: String) = screenshotHint("err", title, sub, "Try again") { startTool(ToolId.COLLAGE) }
+
+    private fun screenshotHint(kind: String, title: String, sub: String, action: String, onAction: () -> Unit) {
+        if (tool != null || !shouldShow()) return
+        showHint(kind, Content.collage.name, title, sub, action = action, onAction = onAction)
+        main.removeCallbacksAndMessages(SHOT_HINT)
+        main.postAtTime({ if (tool == null) hideHint() }, SHOT_HINT, SystemClock.uptimeMillis() + UNDO_MS)
     }
 
     /** Ét billede af spillet. [done] kører på worker-tråden og ejer billedet; dens [Boolean] svarer på main, om værktøjet stadig kører. */
@@ -760,7 +771,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     private fun startTool(t: ToolId) {
         if (!prefs.bubbleOn || asleep) return
-        if (t == ToolId.COLLAGE && kept != ToolId.COLLAGE) { stopTool(); collage.openSetup(); return }
+        if (t == ToolId.COLLAGE && kept != ToolId.COLLAGE) { stopTool(); collage.openStart(); return }
         val mem = kept
         kept = null; pausedTool = null; heroAsk = false; stoppedByHand = false; heroOld = false; heroLast = null; heroTable = null
         main.removeCallbacksAndMessages(START)
@@ -1825,6 +1836,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         private val HERO_GUARD = Any()
         private val START = Any()
         private val AWAKE = Any()
+        private val SHOT_HINT = Any()
         /** Så længe efter seneste tryk holdes skærmen tændt, mens et værktøj kører. */
         private const val AWAKE_MS = 600_000L
         /** Så længe vises Continue, efter at værktøjet er stoppet på boblen. */

@@ -22,24 +22,33 @@ class CollageLayout private constructor(val width: Float, val height: Float, val
     }
 
     companion object {
-        /** [ratio]: højde/bredde for hver side. [down]: holdene under hinanden, ellers ved siden af hinanden. */
-        fun of(teams: List<Int>, pages: List<Int>, ratio: (Int) -> Float, down: Boolean, names: Boolean, picture: Float): CollageLayout {
-            val u = picture / 300f; val gap = 14 * u; val name = if (names) 44 * u else 0f
+        /** Hele collagen er højst så lang på den længste side; ellers gør fx Discord den mindre og utydelig. */
+        const val MAX_SIDE = 4096f
+
+        /** Så mange hold i hver række. Fast for hvert antal, så der intet er at vælge. */
+        fun rows(teams: Int, gear: Boolean): List<Int> = when {
+            gear -> List((teams + 1) / 2) { minOf(2, teams - 2 * it) }
+            teams > 4 -> listOf(3, teams - 3)
+            else -> listOf(teams)
+        }
+
+        /** Holdene læses fra venstre mod højre, gear til højre for sit hold. [ratio]: højde/bredde for hver side. */
+        fun of(teams: List<Int>, pages: List<Int>, ratio: (Int) -> Float, names: Boolean, picture: Float): CollageLayout {
+            val u = picture / 300f; val edge = 14 * u; val inner = 6 * u; val outer = 22 * u; val name = if (names) 44 * u else 0f
             val hs = pages.map { picture * ratio(it) }
+            val block = pages.size * picture + (pages.size - 1) * inner
+            val rows = rows(teams.size, pages.size > 1)
             val cells = ArrayList<Cell>(); val labels = ArrayList<Label>()
-            val step = if (down) hs.max() + gap + name else picture + gap
-            teams.forEachIndexed { i, t ->
-                val x0 = if (down) gap else gap + i * step
-                val y0 = if (down) gap + name + i * step else maxOf(name, gap)
-                if (names) labels += Label(t, x0 + 2 * u, y0 - 13 * u)
-                var x = x0; var y = y0
-                pages.forEachIndexed { j, p ->
-                    cells += Cell(Slot(t, p), x, y, picture, hs[j])
-                    if (down) x += picture + gap else y += hs[j] + gap
+            var y = maxOf(name, edge); var n = 0
+            for (count in rows) {
+                repeat(count) { i ->
+                    val t = teams[n++]; val x = edge + i * (block + outer)
+                    if (names) labels += Label(t, x + 2 * u, y - 13 * u)
+                    pages.forEachIndexed { j, p -> cells += Cell(Slot(t, p), x + j * (picture + inner), y, picture, hs[j]) }
                 }
+                y += hs.max() + maxOf(name, edge)
             }
-            return if (down) CollageLayout(gap + pages.size * (picture + gap), gap + teams.size * step, u, cells, labels)
-            else CollageLayout(gap + teams.size * step, maxOf(name, gap) + hs.sum() + pages.size * gap, u, cells, labels)
+            return CollageLayout(2 * edge + rows.max() * (block + outer) - outer, y - maxOf(name, edge) + edge, u, cells, labels)
         }
     }
 }

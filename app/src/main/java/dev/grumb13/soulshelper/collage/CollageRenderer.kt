@@ -8,17 +8,16 @@ import android.graphics.RectF
 import dev.grumb13.soulshelper.Ui
 
 /** Valgene på collagesiden. */
-class CollageStyle(val down: Boolean, val names: Boolean, val crop: Crop)
+class CollageStyle(val names: Boolean, val crop: Crop)
 
 /** Tegner collagen, både det lille eksempel på skærmen og den færdige fil, så de altid er ens. */
 object CollageRenderer {
-    /** [size]: billedets bredde og højde, eller null på en tom plads. Hold helt uden billeder springes over. */
-    fun layout(state: CollageState, style: CollageStyle, picture: Float, size: (Slot) -> Pair<Int, Int>?): CollageLayout {
+    /** [size]: billedets bredde og højde, eller null på en tom plads. Kun holdene i [teams] er med. */
+    fun layout(state: CollageState, style: CollageStyle, picture: Float, teams: List<Int> = state.filled.ifEmpty { listOf(0) }, size: (Slot) -> Pair<Int, Int>?): CollageLayout {
         val pages = state.pages
-        val teams = (0 until state.teams).filter { t -> state.team(t).any { state.shot(it) != null } }.ifEmpty { listOf(0) }
         fun tallest(p: Int) = teams.mapNotNull { t -> size(Slot(t, p))?.let { (w, h) -> style.crop.rows(p, h).let { (a, b) -> (b - a) / w.toFloat() } } }.maxOrNull()
         val spare = pages.firstNotNullOfOrNull { tallest(it) } ?: 2f
-        return CollageLayout.of(teams, pages, { tallest(it) ?: spare }, style.down, style.names, picture)
+        return CollageLayout.of(teams, pages, { tallest(it) ?: spare }, style.names, picture)
     }
 
     /** [picture] kaldes for ét billede ad gangen; [after] kan slippe det igen, før det næste hentes. */

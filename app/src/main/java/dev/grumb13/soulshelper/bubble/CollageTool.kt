@@ -3,8 +3,9 @@ package dev.grumb13.soulshelper.bubble
 import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
-import android.graphics.Rect
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -23,18 +24,19 @@ import dev.grumb13.soulshelper.Prefs
 import dev.grumb13.soulshelper.R
 import dev.grumb13.soulshelper.Ui
 import dev.grumb13.soulshelper.Ui.dp
+import dev.grumb13.soulshelper.collage.CollageLayout
 import dev.grumb13.soulshelper.collage.CollageState
 import dev.grumb13.soulshelper.collage.CollageStore
 import dev.grumb13.soulshelper.collage.Slot
 import java.util.concurrent.Executors
 
 /**
- * Team Collage: bjælken med kameraet, og arkene (opsætning, billeder, færdig collage). Spilleren skifter selv side
+ * Screenshot: ét billede eller en holdcollage. Her er bjælken med kameraet, og arkene (startvalg, opsætning, billeder, færdig collage). Spilleren skifter selv side
  * i spillet. Vinduer, optagelse og værktøjets start og stop ligger i [HelperService]; alt her kører på main,
  * undtagen filerne ([io]).
  */
 class CollageTool(private val svc: HelperService) {
-    private enum class Page { SETUP, PICTURES, PICTURE, COLLAGE }
+    private enum class Page { START, SETUP, PICTURES, PICTURE, COLLAGE }
 
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
@@ -59,7 +61,7 @@ class CollageTool(private val svc: HelperService) {
     private var saving = false
     private var problem: Pair<String, String>? = null
     private var shared = false                       // delemenuen er åben: vis collagen igen bagefter
-    private var exported: Pair<String, Uri>? = null  // seneste collage i Galleri, så Del og Gem ikke giver to ens
+    private val exported = HashMap<String, List<Uri>>()   // det, der ligger i Galleri, så Del og Gem ikke giver to ens
 
     val taken get() = state.taken
 
@@ -81,6 +83,7 @@ class CollageTool(private val svc: HelperService) {
     /** Det, der skal skjules på ældre Android, mens skærmbilledet tages. */
     val overlay: View? get() = bar
 
+    fun openStart() { forget(); open(Page.START) }
     fun openSetup() { forget(); open(Page.SETUP) }
 
     /** Værktøjet kører nu (også igen efter en pause): vis bjælken. */
@@ -117,7 +120,7 @@ class CollageTool(private val svc: HelperService) {
             else -> state.name(s) to "Open it in the game, then tap the camera."
         }
         val col = Ui.vertical(svc).apply {
-            addView(Ui.text(svc, "Team Collage · $n of ${state.slots.size}".uppercase(), 10f, Ui.DIM, Ui.BOLD).apply { letterSpacing = 0.09f })
+            addView(Ui.text(svc, "Team collage · $n of ${state.slots.size}".uppercase(), 10f, Ui.DIM, Ui.BOLD).apply { letterSpacing = 0.09f })
             addView(Ui.text(svc, title, 15f, Ui.ON, Ui.HEAVY).apply { setPadding(0, dp(2), 0, 0) })
             addView(Ui.text(svc, sub, 11.5f, Ui.MUTED).apply { setPadding(0, dp(2), 0, 0) })
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -198,7 +201,7 @@ class CollageTool(private val svc: HelperService) {
         render()
     }
 
-    private fun back() = when (page) { Page.COLLAGE, Page.PICTURE -> open(Page.PICTURES); else -> svc.closeLayer() }
+    private fun back() = when (page) { Page.COLLAGE, Page.PICTURE -> open(Page.PICTURES); Page.SETUP -> open(Page.START); else -> svc.closeLayer() }
 
     private fun render() {
         val card = sheet ?: return
@@ -207,16 +210,17 @@ class CollageTool(private val svc: HelperService) {
         card.removeAllViews()
         val body = Ui.vertical(svc)
         val (title, sub) = when (page) {
-            Page.SETUP -> "Team Collage" to Content.collage.subtitle
+            Page.START -> Content.collage.name to "What do you want to take?"
+            Page.SETUP -> "Team collage" to "Your teams and gear in one picture"
             Page.PICTURES -> "Pictures" to picturesHelp()
             Page.PICTURE -> (sel?.let { state.name(it) } ?: "") to null
             Page.COLLAGE -> "Your collage" to collageHelp()
         }
-        val acts = when (page) { Page.SETUP -> setup(body); Page.PICTURES -> pictures(body); Page.PICTURE -> picture(body); Page.COLLAGE -> collage(body) }
+        val acts: View? = when (page) { Page.START -> start(body); Page.SETUP -> setup(body); Page.PICTURES -> pictures(body); Page.PICTURE -> picture(body); Page.COLLAGE -> collage(body) }
         card.addView(View(svc).apply { background = Ui.rounded(svc, 0x33FFFFFF, 2f) }, LinearLayout.LayoutParams(dp(36), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) })
         card.addView(Ui.horizontal(svc).apply {
             setPadding(0, 0, 0, dp(8))
-            if (page == Page.COLLAGE || page == Page.PICTURE) addView(round(R.drawable.ic_back, "Back") { back() })
+            if (page != Page.START && page != Page.PICTURES) addView(round(R.drawable.ic_back, "Back") { back() })
             else addView(Ui.iconTile(svc, R.drawable.ic_collage, Content.collage.color, 34, 11f))
             addView(Ui.vertical(svc).apply {
                 addView(Ui.text(svc, title, 15f, Ui.ON, Ui.HEAVY))
@@ -229,12 +233,21 @@ class CollageTool(private val svc: HelperService) {
             override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST))
         }.apply { isVerticalScrollBarEnabled = false; addView(body) }
         card.addView(scroll)
-        card.addView(acts, Ui.lp().apply { topMargin = dp(12) })
+        acts?.let { card.addView(it, Ui.lp().apply { topMargin = dp(12) }) }
         if (y > 0) scroll.post { scroll.scrollTo(0, y) }
     }
 
     private fun roomH() = svc.screenH - svc.insets.top - svc.insets.bottom - dp(24)
     private val sheetW get() = minOf(svc.screenW - dp(24), dp(460)) - dp(28)
+
+    private fun start(body: LinearLayout): View? {
+        val n = taken
+        fun go() { svc.closeLayer(); svc.startCollage() }
+        body.addView(choice(R.drawable.ic_camera, "Take screenshot", "Saved to your Gallery right away") { single() })
+        if (n == 0) { body.addView(choice(R.drawable.ic_collage, "Team collage", "1 to 5 teams in one picture") { open(Page.SETUP) }); return null }
+        body.addView(choice(R.drawable.ic_collage, "Continue collage", "$n of ${state.slots.size} pictures taken") { go() })
+        return buttons(button("Change or start over") { open(Page.SETUP) })
+    }
 
     private fun setup(body: LinearLayout): View {
         val n = taken; val all = state.slots.size
@@ -245,6 +258,8 @@ class CollageTool(private val svc: HelperService) {
             }),
             Ui.row(svc, "Per team", null, Ui.segmented(svc, listOf("Team", "Team + gear"), if (state.gear) 1 else 0) { set(state.teams, it == 1) }),
         ))
+        body.addView(LayoutSketch(svc, state.teams, state.gear, svc.screenH / svc.screenW.toFloat()), Ui.lp(-1, dp(150)).apply { topMargin = dp(12) })
+        body.addView(Ui.text(svc, if (state.gear) "Green is the team, blue is its gear" else "This is how your picture will look", 11.5f, Ui.MUTED).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) })
         fun go() { svc.closeLayer(); svc.startCollage() }
         if (n == 0) return buttons(button("Start · $all picture${if (all > 1) "s" else ""}", "pri") { go() })
         body.addView(note("You have $n of $all pictures from last time."))
@@ -261,14 +276,12 @@ class CollageTool(private val svc: HelperService) {
     }
 
     private fun pictures(body: LinearLayout): View {
-        val down = prefs.collageDown; val teams = state.teams; val pages = state.pages
-        body.addView(picker())
+        val teams = state.teams; val pages = state.pages; val rows = CollageLayout.rows(teams, state.gear)
         // Felterne gøres så store, at det hele kan ses uden at rulle, når der er plads til det.
         val shape = state.slots.firstNotNullOfOrNull { s -> thumb(s)?.let { it.height / it.width.toFloat() } } ?: (svc.screenH / svc.screenW.toFloat())
-        val gap = dp(6); val lab = dp(34); val labW = dp(68)
-        val free = roomH() - dp(130 + 62 + 56)
-        val w = if (down) minOf((sheetW - labW) / pages.size - gap, ((free / teams - gap) / shape).toInt(), dp(92))
-            else minOf(sheetW / teams - gap, (((free - lab) / pages.size - gap) / shape).toInt(), dp(84))
+        val gap = dp(6); val lab = dp(34); val apart = dp(10); val across = rows.max()   // apart: luft mellem to hold
+        val free = roomH() - dp(130 + 56)
+        val w = minOf((sheetW - (across - 1) * apart) / (across * pages.size) - gap, ((free / rows.size - lab - 2 * gap) / shape).toInt(), dp(110))
         val cw = maxOf(w, dp(36)); val ch = (cw * shape).toInt()
         val drag = CollageDrag(host!!, { dragging = it }) { from, to ->
             if (from is Slot && to is Slot) state.swap(from, to) else if (from is Int && to is Int) state.moveTeam(from, to)
@@ -299,16 +312,18 @@ class CollageTool(private val svc: HelperService) {
                 drag.add(this, s, s.team, has && moving == null) { b }
             }
         }
-        val grid = Ui.vertical(svc).apply { gravity = Gravity.CENTER_HORIZONTAL }
-        fun line(vararg v: Pair<View, LinearLayout.LayoutParams>) = grid.addView(Ui.horizontal(svc).apply {
-            v.forEach { (x, lp) -> addView(x, lp.apply { setMargins(gap / 2, gap / 2, gap / 2, gap / 2) }) }
+        // Samme opstilling som den færdige collage: holdnavnet over holdets billeder.
+        val grid = Ui.vertical(svc); var n = 0
+        for (count in rows) grid.addView(Ui.horizontal(svc).apply {
+            repeat(count) { i ->
+                val t = n++
+                addView(Ui.vertical(svc).apply {
+                    addView(label(t), Ui.lp(-1, lab).apply { setMargins(gap / 2, gap / 2, gap / 2, gap / 2) })
+                    addView(Ui.horizontal(svc).apply { for (s in state.team(t)) addView(slot(s), LinearLayout.LayoutParams(cw, ch).apply { setMargins(gap / 2, gap / 2, gap / 2, gap / 2) }) })
+                }, LinearLayout.LayoutParams(-2, -2).apply { if (i > 0) marginStart = apart })
+            }
         }, Ui.lp(-2, -2))
-        if (down) for (t in 0 until teams) line(label(t) to LinearLayout.LayoutParams(labW - gap, lab), *state.team(t).map { slot(it) to LinearLayout.LayoutParams(cw, ch) }.toTypedArray())
-        else {
-            line(*(0 until teams).map { label(it) to LinearLayout.LayoutParams(cw, lab) }.toTypedArray())
-            for (p in pages) line(*(0 until teams).map { slot(Slot(it, p)) to LinearLayout.LayoutParams(cw, ch) }.toTypedArray())
-        }
-        body.addView(grid, Ui.lp())
+        body.addView(grid, Ui.lp(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
         // Linjen har altid sin plads, så felterne ikke flytter sig under fingeren, når den dukker op.
         body.addView(note(state.undoLabel ?: "", "Undo") { state.undo(); edited() }.apply { if (state.undoLabel == null) visibility = View.INVISIBLE })
 
@@ -316,8 +331,8 @@ class CollageTool(private val svc: HelperService) {
         return when {
             moving != null -> buttons(button("Cancel") { moving = null; render() })
             t != null -> buttons(
-                button(if (down) "Move up" else "Move left", on = t > 0) { state.moveTeam(t, t - 1); edited(t - 1) },
-                button(if (down) "Move down" else "Move right", on = t < teams - 1) { state.moveTeam(t, t + 1); edited(t + 1) },
+                button("Earlier", on = t > 0) { state.moveTeam(t, t - 1); edited(t - 1) },
+                button("Later", on = t < teams - 1) { state.moveTeam(t, t + 1); edited(t + 1) },
                 button("Retake") { retake(state.team(t)) },
                 button("Delete", "danger", teams > 1) { state.deleteTeam(t); edited() })
             s != null -> buttons(
@@ -369,7 +384,6 @@ class CollageTool(private val svc: HelperService) {
     private fun collage(body: LinearLayout): View {
         val view = CollagePreview(svc, state, { prefs.collageStyle() }, minOf(dp(310), roomH() * 2 / 5)) { thumb(it) }
         body.addView(view, Ui.lp().apply { bottomMargin = dp(10) })
-        body.addView(picker())
         val rows = arrayListOf<View>(Ui.row(svc, "Crop", if (prefs.collageCrop) "Remembered for next time" else "Off: the full screen is used",
             Ui.Switch(svc, prefs.collageCrop) { prefs.collageCrop = it; cropPage = 0; render() }.apply { contentDescription = "Crop" }))
         if (prefs.collageCrop) rows += Ui.vertical(svc).apply {
@@ -381,7 +395,7 @@ class CollageTool(private val svc: HelperService) {
                     addView(Ui.text(svc, l, 12f, Ui.MUTED), LinearLayout.LayoutParams(dp(52), -2))
                     addView(SeekBar(svc).apply {
                         max = 45; progress = prefs.collageCut(p * 2 + i); contentDescription = "Crop ${l.lowercase()}"
-                        progressTintList = android.content.res.ColorStateList.valueOf(Ui.VIOLET); thumbTintList = android.content.res.ColorStateList.valueOf(Ui.ON)
+                        progressTintList = ColorStateList.valueOf(Ui.VIOLET); thumbTintList = ColorStateList.valueOf(Ui.ON)
                         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                             override fun onProgressChanged(b: SeekBar?, v: Int, user: Boolean) { if (user) { prefs.setCollageCut(p * 2 + i, v); view.update() } }
                             override fun onStartTrackingTouch(b: SeekBar?) { this@apply.parent.requestDisallowInterceptTouchEvent(true) }
@@ -392,47 +406,72 @@ class CollageTool(private val svc: HelperService) {
             }
         }
         rows += Ui.row(svc, "Team numbers", null, Ui.Switch(svc, prefs.collageNames) { prefs.collageNames = it; view.update() }.apply { contentDescription = "Team numbers" })
+        if (state.filled.size > 1) rows += Ui.row(svc, "Share as", if (split) "Easier to read" else null,
+            Ui.segmented(svc, listOf("One picture", "One per team"), if (split) 1 else 0) { prefs.collageSplit = it == 1; render() })
         body.addView(Ui.group(svc, *rows.toTypedArray()))
         problem?.let { (a, b) -> body.addView(note("$a. $b")) }
         if (saving) return buttons(button("Saving…", on = false) {})
         return buttons(button("Edit") { problem = null; open(Page.PICTURES) }, button("Share") { export(true) }, button("Save to Gallery", "pri") { export(false) })
     }
 
-    /** Collagen lægges altid i Galleri; [share] åbner bagefter Androids delemenu med netop den fil. */
+    /** Ét billede pr. hold er lettere at læse, når der er mange hold. Spillerens eget valg går forud. */
+    private val split get() = state.filled.size > 1 && (prefs.collageSplit ?: (state.filled.size > 2))
+
+    /** Alt lægges i Galleri; [share] åbner bagefter Androids delemenu med netop de filer. Gem er altid den samlede collage. */
     private fun export(share: Boolean) {
         if (saving || taken == 0) return
-        val style = prefs.collageStyle()
-        val key = "${state.encode()} ${style.down} ${style.names} ${style.crop.on} ${style.crop.cut.joinToString()}"
+        val style = prefs.collageStyle(); val split = share && split
+        val key = "$split ${state.encode()} ${style.names} ${style.crop.on} ${style.crop.cut.joinToString()}"
         val copy = CollageState.decode(state.encode()) { true }      // [state] hører til main
-        val old = exported?.takeIf { it.first == key }?.second
+        val old = exported[key]
         saving = true; problem = null; render()
         io.execute {
-            val uri = try { old?.takeIf { store.published(it) } ?: store.export(copy, style) }
+            val uris = try { old?.takeIf { l -> l.all { store.published(it) } } ?: store.export(copy, style, split) }
                 catch (e: Throwable) { Log.w(HelperService.TAG, "collage", e); null }
             main.post {
                 saving = false
-                if (uri == null) {
+                if (uris == null) {
                     problem = "The collage wasn't saved" to "Your pictures are kept. Is the phone's storage full?"
                     if (svc.collageOpen(host)) render() else refresh()
                     return@post
                 }
-                exported = key to uri
-                if (share) share(uri) else {
-                    state.clear(); changed(); thumbs.clear()
+                exported[key] = uris
+                if (share) share(uris) else {
+                    state.clear(); changed(); thumbs.clear(); exported.clear()
                     svc.collageSaved()
                 }
             }
         }
     }
 
-    private fun share(uri: Uri) {
+    private fun share(uris: List<Uri>) {
         if (!svc.collageOpen(host)) { refresh(); return }            // spilleren er gået videre imens
-        val send = Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = ClipData.newRawUri(null, uri) }
         shared = true
         svc.closeLayer()
-        runCatching { svc.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            .onFailure { shared = false; trouble("Nothing to share with", "The collage is in your Gallery.") }
+        if (!send(uris)) { shared = false; trouble("Nothing to share with", "The pictures are in your Gallery.") }
+    }
+
+    private fun send(uris: List<Uri>): Boolean {
+        val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+            else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        send.setType("image/jpeg").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(null, uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        return runCatching { svc.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
+
+    // ------------------------------------------------------------------ ét skærmbillede
+
+    /** Billedet tages med det samme og lægges i Galleri i fuld størrelse. En collage i gang røres ikke. */
+    private fun single() {
+        if (svc.busy) return
+        svc.closeLayer()
+        svc.takePicture({ svc.screenshotFailed("Screenshot failed", "Android refused the picture") }) { shot, _ ->
+            val uri = try { store.publish(shot, "Screenshot") } catch (e: Exception) { Log.w(HelperService.TAG, "screenshot", e); null } finally { shot.recycle() }
+            main.post {
+                if (uri == null) svc.screenshotFailed("The screenshot wasn't saved", "Is the phone's storage full?")
+                else svc.screenshotSaved { if (!send(listOf(uri))) svc.screenshotFailed("Nothing to share with", "The screenshot is in your Gallery") }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ billeder og byggeklodser
@@ -457,19 +496,18 @@ class CollageTool(private val svc: HelperService) {
         return null
     }
 
-    private fun picker(): View {
-        val row = Ui.horizontal(svc)
-        listOf("Across" to "Teams side by side, gear below", "Down" to "Teams below each other, gear to the right").forEachIndexed { i, (l, d) ->
-            val on = prefs.collageDown == (i == 1)
-            row.addView(Ui.horizontal(svc).apply {
-                gravity = Gravity.CENTER; contentDescription = "$l. $d"; isSelected = on
-                background = Ui.rounded(svc, Ui.CARD, 14f, if (on) Ui.CYAN else 0x14FFFFFF, if (on) 2f else 1f)
-                addView(LayoutIcon(svc, i == 1), LinearLayout.LayoutParams(dp(34), dp(32)))
-                addView(Ui.text(svc, l, 12.5f, if (on) Ui.ON else Ui.MUTED, Ui.HEAVY).apply { setPadding(dp(10), 0, 0, 0) })
-                setOnClickListener { prefs.collageDown = i == 1; render() }
-            }, Ui.lp(0, dp(52), 1f).apply { if (i > 0) marginStart = dp(8) })
-        }
-        return row.apply { layoutParams = Ui.lp().apply { bottomMargin = dp(8) } }
+    /** Stor knap på startarket. */
+    private fun choice(res: Int, title: String, sub: String, onClick: () -> Unit): View = Ui.horizontal(svc).apply {
+        minimumHeight = dp(76); setPadding(dp(14), dp(12), dp(14), dp(12))
+        background = Ui.rounded(svc, Ui.CARD, 18f, 0x24FFFFFF)
+        foreground = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, Ui.rounded(svc, Ui.ON, 18f))
+        addView(Ui.iconTile(svc, res, Content.collage.color, 48, 14f))
+        addView(Ui.vertical(svc).apply {
+            addView(Ui.text(svc, title, 15f, Ui.ON, Ui.HEAVY))
+            addView(Ui.text(svc, sub, 12f, Ui.MUTED).apply { setPadding(0, dp(2), 0, 0) })
+        }, Ui.lp(0, -2, 1f).apply { marginStart = dp(12) })
+        setOnClickListener { onClick() }
+        layoutParams = Ui.lp().apply { bottomMargin = dp(8) }
     }
 
     private fun note(s: String, action: String? = null, onAction: () -> Unit = {}): View = Ui.horizontal(svc).apply {
