@@ -165,7 +165,9 @@ class BingoTracker {
         if (open == last) runs++ else { last = open; runs = 1 }
         // Åbne felter lukker sig kun ved Reset, og så er pladen tom. Alt andet skal ses en gang mere.
         val shrunk = open != 0 && state.open and open.inv() != 0
-        if (runs < if (shrunk) 3 else 2) return state
+        // Et træk åbner to felter. Åbner der flere på én gang, kan det være et skær, der ligner åbne felter.
+        val leap = state.open != 0 && Integer.bitCount(open and state.open.inv()) > 2
+        if (runs < if (shrunk || leap) 3 else 2) return state
         val n = Integer.bitCount(open)
         state = State(when {
             n == Bingo.OPENED -> Phase.DONE

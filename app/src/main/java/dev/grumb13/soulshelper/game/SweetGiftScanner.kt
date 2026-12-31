@@ -107,15 +107,12 @@ object SweetGiftScanner {
 
         val gateCount = java.lang.Long.bitCount(gates)
         val goldCount = java.lang.Long.bitCount(golds)
-        // Stærke invarianter: normalt bræt har altid 2 Gates + guldpræmier; Golden Board har 0 Gates + 4 guldpræmier.
-        if (isGolden) {
-            if (gateCount != 0 || goldCount !in 1..10) return null
-        } else {
-            if (gateCount != 2 || goldCount !in 1..10) return null
-        }
+        // Alle brætter har præcis 4 guldpræmier, og 2 Gates (0 på Golden Board). Færre betyder, at et skær dækker en kant,
+        // eller at et felt er på vej et andet sted hen. Så ville planen være forkert; næste billede er bedre.
+        if (goldCount != GOLDS || gateCount != (if (isGolden) 0 else 2)) return null
 
         // 4. Læs statusbjælken under brættet (CAN_SWAP / EDITING / LOCKED).
-        val bar = readBar(s, g)
+        val bar = readBar(s, g) ?: return null
 
         return SweetGift.Board(
             rowGroups = rowGroups,
@@ -137,6 +134,19 @@ object SweetGiftScanner {
         return if (c >= SAME_DIGIT) 2 else if (c in MIN_OTHER_DIGIT..OTHER_DIGIT) 1 else null
     }
 
+    /** Bjælkens egen lysstyrke, målt i venstre halvdel, hvor skæret fra et tryk på tallet ikke når hen. */
+    internal fun barLum(px: Pixels, g: SweetGiftGrid): Int {
+        val y0 = g.cy + 3.62f * g.pitch - 9f * g.scale
+        val v = IntArray(BAR_COLS * BAR_ROWS) { i ->
+            val x = (g.cx - (2.3f - 2f * (i % BAR_COLS) / BAR_COLS) * g.pitch).toInt().coerceIn(0, px.width - 1)
+            val y = (y0 + 18f * g.scale * (i / BAR_COLS) / (BAR_ROWS - 1)).toInt().coerceIn(0, px.height - 1)
+            val p = px[x, y]
+            ((p shr 16 and 0xff) * 30 + (p shr 8 and 0xff) * 59 + (p and 0xff) * 11) / 100
+        }
+        v.sort()
+        return v[v.size / 2]
+    }
+
     /** Hvor ens tæller og nævner er (-1..1). */
     internal fun swapLikeness(px: Pixels, g: SweetGiftGrid): Float? {
         val k = g.scale
@@ -150,7 +160,7 @@ object SweetGiftScanner {
         }
         val sorted = lum.sortedArray()
         val back = sorted[sorted.size / 2]; val top = sorted[sorted.size * 99 / 100]
-        if (top - back < 30) return null
+        if (top - back < 30 || barLum(px, g) < BAR_LUM_MIN) return null   // trykket ned: et skær ligger over tallet
         val lit = back + (top - back) / 2
         val right = (w - 1 downTo 0).firstOrNull { x -> (0 until h).count { lum[it * w + x] > lit } >= 2 } ?: return null
         if (right == w - 1) return null
@@ -226,14 +236,14 @@ object SweetGiftScanner {
     }
 
     /** Læser bjælken under 6×6-brættet: brun pille (CAN_SWAP), stort brunt felt (EDITING), eller bar bund (LOCKED). */
-    private fun readBar(s: SmallImage, g: SweetGiftGrid): SweetGift.BarState {
+    private fun readBar(s: SmallImage, g: SweetGiftGrid): SweetGift.BarState? {
         val p = g.pitch
         val k = g.scale
         val bx0 = g.cx - 1.5f * p
         val bx1 = g.cx + 1.5f * p
         val y1 = g.cy + 3.68f * p
         val y2 = g.cy + 4.35f * p
-        if (y2 + 10 * k > s.h) return SweetGift.BarState.CAN_SWAP
+        if (y2 + 10 * k > s.h) return null   // bjælken kan ikke ses: gæt ikke på, om der må byttes
 
         val r1 = s.mean(0, bx0, y1 - 8 * k, bx1, y1 + 8 * k)
         val g1 = s.mean(1, bx0, y1 - 8 * k, bx1, y1 + 8 * k)
@@ -247,8 +257,10 @@ object SweetGiftScanner {
 
         return when {
             (r1 - b1) > 65 && lum2 < 120 && (r2 - b2) > 50 -> SweetGift.BarState.EDITING
-            lum2 - lum1 > 18 && lum1 < 135 -> SweetGift.BarState.CAN_SWAP
-            else -> SweetGift.BarState.LOCKED
+            lum2 - lum1 > 18 -> if (lum1 < 135) SweetGift.BarState.CAN_SWAP else null
+            // Målt: låst -6, kan bytte 38-50. Alt derimellem (et skær, en overgang) er tvivl, ikke låst.
+            lum2 - lum1 in LOCKED_DIFF -> SweetGift.BarState.LOCKED
+            else -> null
         }
     }
 
@@ -489,6 +501,11 @@ object SweetGiftScanner {
     private const val ICON_MAX_INTRA = 26f
     private const val ICON_MIN_INTER = 23.5f
 
+    private const val GOLDS = 4
+    private val LOCKED_DIFF = -14..8
+    private const val BAR_LUM_MIN = 80   // målt: 94-104 normalt, 50-67 trykket ned
+    private const val BAR_COLS = 40
+    private const val BAR_ROWS = 9
     private const val SAME_DIGIT = 0.80f
     private const val OTHER_DIGIT = 0.65f
     private const val MIN_OTHER_DIGIT = 0.05f

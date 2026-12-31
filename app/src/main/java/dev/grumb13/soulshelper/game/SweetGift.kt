@@ -328,7 +328,17 @@ object SweetGift {
  * Kaldes fra HelperService med hvert gyldigt [SweetGift.Board] fra [SweetGiftScanner].
  */
 class SweetGiftTracker {
+    /** Så mange ens billeder i træk skal der til. Et bytte flytter to felter; ændrer mere sig, kan det være et skær. */
+    fun need(board: SweetGift.Board): Int {
+        val b = lastBoard ?: return 2
+        val moved = java.lang.Long.bitCount((b.gates xor board.gates) or (b.golds xor board.golds))
+        return if (b.sameAxes(board) && moved <= 2) 2 else 3
+    }
+
     var swapsLeft: Int = SweetGift.MAX_SWAPS
+        private set
+    /** Er [swapsLeft] set på skærmen i denne runde? Startes der midt i et bytte, er tallet skjult, og så er det kun et gæt. */
+    var counted = false
         private set
     private var lastBoard: SweetGift.Board? = null
     private var committedGates: Long = 0L
@@ -340,6 +350,7 @@ class SweetGiftTracker {
 
     fun reset() {
         lastRead = null
+        counted = false
         swapsLeft = SweetGift.MAX_SWAPS
         lastBoard = null
         committedGates = 0L
@@ -367,6 +378,8 @@ class SweetGiftTracker {
     /** Opdaterer tilstand ud fra nyt bekræftet bræt og returnerer estimerede resterende bytter (0..2). */
     fun update(board: SweetGift.Board): Int {
         val prev = lastBoard
+        if (prev == null || !board.sameAxes(prev)) counted = false
+        if (board.swapsLeft != null || board.bar == SweetGift.BarState.LOCKED) counted = true
         if (prev == null || !board.sameAxes(prev)) {
             swapsLeft = if (board.bar == SweetGift.BarState.LOCKED) 0 else SweetGift.MAX_SWAPS
             committedGates = board.gates

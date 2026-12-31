@@ -42,6 +42,10 @@ class HeroReplayTest {
         }
         println("hero billeder=$i snit=${nanos / i / 1000} us vaerst=${worst / 1000} us")
         runs.indices.forEach { println("hero hver ${runs[it].first}+${runs[it].second}: ${picks[it]}") }
-        assertEquals(listOf("1(9)", "2(12)", "5(15)", "0(9)", "2(12)", "4(15)"), picks[0])
+        val six = listOf("1(9)", "2(12)", "5(15)", "0(9)", "2(12)", "4(15)")
+        // Den lange optagelse (30/12): 23 svar er set efter på det vendte kort; i fire runder (nr. 7, 17, 27 og 18's åbning) går spilleren før tid.
+        val long = listOf("1(9)", "2(12)", "5(15)", "0(9)", "2(12)", "4(15)", "1(9)", "1(9)", "0(9)", "0(12)", "2(15)", "1(9)", "0(12)", "0(15)", "2(9)", "2(12)", "3(15)", "1(15)", "1(9)", "3(12)", "5(15)", "0(9)", "0(12)", "1(15)", "1(9)", "1(12)", "4(15)")
+        val want = if ("20261230" in video!!) long else six
+        assertEquals(want, picks[0])
     }
 }

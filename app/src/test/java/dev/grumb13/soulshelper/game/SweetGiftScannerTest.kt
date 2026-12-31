@@ -164,12 +164,25 @@ class SweetGiftScannerTest {
             val px = pixels(e.file, w)
             val (at, b) = SweetGiftScanner.find(px)!!
             val want = if (e.bar != SweetGift.BarState.CAN_SWAP) null else if ("1of2" in e.file) 1 else 2
-            println("swaps ${e.file} w=$w ${b.swapsLeft} ${SweetGiftScanner.swapLikeness(px, at.grid)}")
+            println("swaps ${e.file} w=$w ${b.swapsLeft} lum=${SweetGiftScanner.barLum(px, at.grid)} ${SweetGiftScanner.swapLikeness(px, at.grid)}")
             assertEquals("${e.file} w=$w", want, b.swapsLeft)
         }
     }
 
     /** Med valgte felter er brættet dæmpet, men redigeringsfeltet ses stadig. Ellers ikke. */
+    /** Er bjælken ikke med på billedet, vides det ikke, om der må byttes. Så gives intet svar frem for et gæt. */
+    @Test fun noAnswerWhenTheBarIsOutOfSight() {
+        val px = pixels("sweetgift_r2.png")
+        val at = SweetGiftScanner.find(px)!!.first
+        val g = at.grid
+        fun cut(bottom: Float): SweetGift.Board? {
+            val h = bottom.toInt()
+            return SweetGiftScanner.read(Pixels(px.width, h, px.argb.copyOf(px.width * h)), at)
+        }
+        assertEquals(SweetGift.BarState.CAN_SWAP, cut(g.cy + 4.35f * g.pitch + 14 * g.scale)?.bar)
+        assertNull(cut(g.cy + 4.35f * g.pitch))
+    }
+
     @Test fun editPanelIsSeenWhileTilesArePicked() {
         val at = SweetGiftScanner.find(pixels("sweetgift_edit.png"))!!.first
         assertEquals(true, SweetGiftScanner.editing(pixels("sweetgift_edit_sel.png"), at))

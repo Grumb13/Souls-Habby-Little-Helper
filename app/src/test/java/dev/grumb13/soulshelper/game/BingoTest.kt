@@ -195,6 +195,13 @@ class BingoTest {
         assertTrue(!t.settling)
     }
 
+    @Test fun aLeapIsSeenOnceMore() {
+        val t = BingoTracker(); repeat(2) { t.onReading(1) }
+        repeat(2) { t.onReading(0xF) }                              // tre nye felter på én gang: måske et skær
+        assertEquals(1, t.state.open)
+        assertEquals(0xF, t.onReading(0xF).open)                    // det bliver ved: så er det rigtigt
+    }
+
     @Test fun popupAndResetAndMisreading() {
         val t = BingoTracker(); val full = 0xFFFF
         repeat(2) { t.onReading(full) }

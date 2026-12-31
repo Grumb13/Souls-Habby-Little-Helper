@@ -40,6 +40,7 @@ import dev.grumb13.soulshelper.Event
 import dev.grumb13.soulshelper.MainActivity
 import dev.grumb13.soulshelper.Prefs
 import dev.grumb13.soulshelper.R
+import dev.grumb13.soulshelper.Speed
 import dev.grumb13.soulshelper.TestBenchActivity
 import dev.grumb13.soulshelper.ToolId
 import dev.grumb13.soulshelper.Ui
@@ -122,6 +123,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private var petAt: PetScanner.Found? = null
     private var petCovered = 0            // aflæsninger i træk, hvor kortene ikke kunne ses
     private var petTouchAt = 0L           // seneste tryk i spillet
+    private var petSeenAt = 0L            // hvornår kortene sidst blev set; overlever en pause
     private var petGiveUpAt = 0L
     private var petShown: Any? = null     // det, der vises nu, så intet tegnes om uden grund
     private var bingo: BingoTracker? = null   // Magic Bingo: pladen i denne kørsel (kun main)
@@ -147,6 +149,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private var sweet: SweetGiftTracker? = null   // Sweet Gift: runden i denne kørsel (kun main)
     private var sweetAt: SweetGiftScanner.Found? = null
     private var sweetLast: SweetGift.Board? = null    // seneste billede; et nyt bræt skal ses to gange i træk
+    private var sweetRuns = 0
     private var sweetSettling = false
     private var sweetBase: SweetGift.Board? = null    // brættet, planen gælder for (uden ugemte bytter)
     private var sweetLeft = 0
@@ -173,6 +176,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     override fun onServiceConnected() {
         wm = getSystemService(WindowManager::class.java)
         prefs = Prefs(this)
+        Speed.on = packageName.endsWith(".test")
         prefs.sp.registerOnSharedPreferenceChangeListener(this)
         instance = this
         asleep = isAsleep()
@@ -809,7 +813,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             val pw = px.width; val ph = px.height   // ikke px i main.post: den holder 10-18 MB i live
             // Den gemte kalibrering bruges kun, når brættet faktisk ses dér. Ellers måles der forfra.
             val old = known?.takeIf { it.fits(px) }?.let { BoardGrid(it.a, it.b, it.c) }?.takeIf { Calibrator.sits(px, it) }
-            val g = old ?: Calibrator.find(px)
+            val g = old ?: Speed.time(ToolId.LUCKY, Speed.Part.FIND) { Calibrator.find(px) }
             val keep = old == null && g != null && Calibrator.sits(px, g)
             main.post {
                 if (s != session) return@post
@@ -917,15 +921,19 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         capture(s, onFail = { code -> scanFailed(s, code) }) { px, ox, oy ->
             val pw = px.width; val ph = px.height   // ikke px i main.post: den holder 10-18 MB i live
             var gg = g
-            var free = Calibrator.verify(px, gg)
+            var seen: Detector.Result? = null
+            var free = Speed.time(ToolId.LUCKY, Speed.Part.READ) { Calibrator.verify(px, gg).also { if (it) seen = Detector.read(px, gg) } }
             // Har brættet set dækket ud et stykke tid, kan det også være flyttet (andet layout):
             // prøv at finde det igen i stedet for at vente for evigt. Kun et frit bræt godtages.
-            if (!free && recalibrate) Calibrator.find(px)?.takeIf { Calibrator.verify(px, it) }?.let { gg = it; free = true }
-            val res = if (free) Detector.read(px, gg) else null
+            if (!free && recalibrate) Speed.time(ToolId.LUCKY, Speed.Part.FIND) { Calibrator.find(px) }?.takeIf { Calibrator.verify(px, it) }?.let { gg = it; free = true; seen = Detector.read(px, it) }
+            val res = seen
             // Under forhåndsvisningen er felterne malet og blokkene skjult: ingen løsning (den kunne
             // ellers fejlagtigt sige "færdig").
             val keep = gg !== g && Calibrator.sits(px, gg)
-            val sug = res?.takeUnless { it.isPreview }?.let { Solver.suggest(it.mask, it.current, it.hold, target, table(target), it.holdUnknown) }
+            val sug = res?.takeUnless { it.isPreview }?.let {
+                val values = table(target)   // indlæses første gang; tælles ikke med i beregningen
+                Speed.time(ToolId.LUCKY, Speed.Part.SOLVE) { Solver.suggest(it.mask, it.current, it.hold, target, values, it.holdUnknown) }
+            }
             main.post {
                 if (s != session || grid == null) return@post
                 // Taget før spilleren rørte skærmen: onGameTouch har allerede bestilt en ny scanning.
@@ -1008,6 +1016,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
      * for kortene ligger kun åbne i de 3 sekunders nedtælling.
      */
     private fun startPets(mem: Any?) {
+        if (mem !is PetMemory) petSeenAt = 0L
         pets = mem as? PetMemory ?: PetMemory(); petAt = null; petCovered = 0; petShown = null; petTouchAt = 0L
         petGiveUpAt = SystemClock.uptimeMillis() + PET_WAIT_MS
         showHint("spin", "Pet Memory", "Waiting for the cards", "Start the round now. The cards are read during the countdown")
@@ -1056,8 +1065,10 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (busy) { petNext(s, PET_MS); return }   // slippes af optagelsen selv eller af SHOT_TIMEOUT_MS
         val at = petAt
         // Kortene kan ligge et andet sted end før, også når baggrunden er den samme. find() er dyr: ikke hver gang.
-        val search = at == null || petCovered % 3 == 2
-        val known = if (at == null) saved else null
+        // Blev kortene fundet, mens de var på vej ind, ligger stedet lidt skævt, og så ligner dyrene hinanden: led videre.
+        val rough = at == null || !at.clear
+        val search = rough || petCovered % 3 == 2
+        val known = if (rough) saved else null
         capture(s, over = petArea(if (search) null else at), onFail = { code ->
             if (s == session && pets === mem) {
                 if (++failures >= 3) { petShown = null; marks?.clear(); showHint("err", "Pet Memory", "Screenshot failed", "Android refused the picture. Retrying") }
@@ -1067,11 +1078,12 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         }) { px, ox, oy ->
             val pw = px.width; val ph = px.height   // ikke px i main.post: den holder 10-18 MB i live
             var found = at
-            var r = at?.let { PetScanner.read(px, it) }
+            var r = at?.let { Speed.time(ToolId.PETS, Speed.Part.READ) { PetScanner.read(px, it) } }
             var fresh = false
             val old = known?.takeIf { it.fits(px) }?.let { PetScanner.findAt(px, dev.grumb13.soulshelper.game.PetGrid(it.a, it.b, it.c)) }
             if (old != null) { found = old.first; r = old.second }
-            else if (search && r == null) PetScanner.find(px)?.let { found = it.first; r = it.second; fresh = it.first.clear }
+            else if (search && (r == null || rough)) Speed.time(ToolId.PETS, Speed.Part.FIND) { PetScanner.find(px) }
+                ?.takeIf { r == null || it.first.fit > at!!.fit }?.let { found = it.first; r = it.second; fresh = it.first.clear }
             main.post {
                 if (s != session || pets !== mem) return@post
                 failures = 0
@@ -1083,6 +1095,11 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 if (fresh) found!!.grid.let { save(ToolId.PETS, pw, ph, it.cx, it.cy, it.scale) }
                 if (at == null) { Log.i(TAG, "pets: ${if (old != null) "saved calibration" else "cards found"} ${pw}x$ph ${found!!.grid} fit=${found!!.fit}"); setMode(BubbleView.Mode.ACTIVE) }
                 petAt = found
+                if (r != null) {
+                    // Kortene har været ude af syne længe nok til, at en ny runde kan være begyndt.
+                    if (petSeenAt > 0 && now - petSeenAt > PET_AWAY_MS) { mem.resumed(); Log.i(TAG, "pets: away ${now - petSeenAt} ms, checking the round") }
+                    petSeenAt = now
+                }
                 val st = mem.onReading(r?.cards)
                 petCovered = if (st.phase == PetMemory.Phase.COVERED) petCovered + 1 else 0
                 showPets(st, found!!, ox, oy)
@@ -1097,6 +1114,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     }
 
     private fun showPets(st: PetMemory.State, at: PetScanner.Found, ox: Int, oy: Int) {
+        if (st.phase == PetMemory.Phase.COVERED && petCovered < 2) return   // et enkelt genskin: lad mærkerne stå
         val now = Triple(st, at.grid, ox to oy)
         if (now == petShown) return
         petShown = now
@@ -1109,18 +1127,26 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             st.phase == PetMemory.Phase.LOOK && st.known < 6 -> showHint("ok", label, "${st.known} of 6 pairs remembered", "The rest are learned as you turn them")
             st.phase == PetMemory.Phase.LOOK -> showHint("ok", label, "All 6 pairs remembered", "The marks stay when the cards turn over")
             st.phase == PetMemory.Phase.WAITING -> showHint("spin", label, "Waiting for the cards", null)
-            st.partner >= 0 -> showHint("ok", label, "Tap the other ${st.next + 1}", "It matches the card you turned")
-            st.next >= 0 -> showHint("ok", label, "Tap both cards marked ${st.next + 1}", "Cards with the same number are a pair")
+            st.checking -> showHint("spin", "Pet Memory", "Turn two cards", "The marks return when they fit this round")
+            // Mærkerne siger resten, og mange spiller hurtigere, end en besked kan læses.
+            st.next >= 0 -> showHint("ok", "Pet Memory", "${st.done.size / 2} of 6 pairs found", null)
             else -> showHint("spin", label, "Turn a new card", "Every card you turn is remembered")
         }
     }
 
     // ------------------------------------------------------------------ Magic Bingo
 
+    /** Findes pladen ikke med det samme, er den nok ikke åben: sig det, længe før vi giver op. */
+    private fun stillLooking(label: String, sub: String, missing: () -> Boolean) {
+        val s = session
+        main.postDelayed({ if (s == session && failures < 3 && missing()) showHint("spin", label, "Still looking. Is the board open?", sub) }, STILL_LOOKING_MS)
+    }
+
     private fun startBingo() {
         bingo = BingoTracker(); bingoAt = null; calibration.miss(); bingoCovered = 0; bingoShown = null; bingoTouchAt = 0L
         bingoAsked = -1; bingoAdvice = null
         bingoGiveUpAt = SystemClock.uptimeMillis() + BINGO_WAIT_MS
+        stillLooking("Magic Bingo", "Open the bingo board, and close any popup") { bingoAt == null }
         showHint("spin", "Magic Bingo", if (saved == null) "Calibrating · looking for the board" else "Looking for the board", "Open the bingo board, and close any popup")
         bingoScan(session)
     }
@@ -1167,12 +1193,12 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         }) { px, ox, oy ->
             val pw = px.width; val ph = px.height   // ikke px i main.post: den holder 10-18 MB i live
             var found = at; var fresh = false
-            var open = at?.let { BingoScanner.read(px, it) }
+            var open = at?.let { Speed.time(ToolId.BINGO, Speed.Part.READ) { BingoScanner.read(px, it) } }
             // Den gemte kalibrering bruges kun, når pladen kan læses dér. Ellers måles der forfra.
             val old = known?.takeIf { it.fits(px) }?.let { BingoScanner.Found(BingoGrid(it.a, it.b, it.c), 0f) }
-            if (old != null) open = BingoScanner.read(px, old)?.also { found = old }
+            if (old != null) open = Speed.time(ToolId.BINGO, Speed.Part.READ) { BingoScanner.read(px, old) }?.also { found = old }
             val cached = old != null && found === old
-            if (open == null && search) BingoScanner.find(px)?.let { found = it.first; open = it.second; fresh = true }
+            if (open == null && search) Speed.time(ToolId.BINGO, Speed.Part.FIND) { BingoScanner.find(px) }?.let { found = it.first; open = it.second; fresh = true }
             main.post {
                 if (s != session || bingo !== tr) return@post
                 failures = 0
@@ -1214,6 +1240,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         runOnSolver {
             val t0 = SystemClock.uptimeMillis()
             val a = try { Bingo.advise(open, if (four) Bingo.Goal.CHEST_4 else Bingo.Goal.MOST_BINGOS) { s != session || bingoAsked != open || four != prefs.bingoFour } } catch (e: OutOfMemoryError) { Log.w(TAG, "bingo: out of memory", e); null }
+            if (a != null) Speed.add(ToolId.BINGO, Speed.Part.SOLVE, (SystemClock.uptimeMillis() - t0) * 1_000_000)
             Log.i(TAG, "bingo: open=${Integer.toBinaryString(open)} four=$four advice=$a in ${SystemClock.uptimeMillis() - t0} ms")
             main.post {
                 if (s != session || bingo !== tr || bingoAsked != open || four != prefs.bingoFour) return@post
@@ -1256,6 +1283,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private fun startSweet(mem: Any?) {
         sweet = mem as? SweetGiftTracker ?: SweetGiftTracker(); calibration.miss(); sweetSettling = false; sweetLeft = 0; sweetMissed = 0; sweetTouchAt = 0L; sweetShown = null
         sweetGiveUpAt = SystemClock.uptimeMillis() + BINGO_WAIT_MS
+        stillLooking("Sweet Gift", "Open the Sweet Gift board, and close any popup") { sweetAt == null }
         showHint("spin", "Sweet Gift", if (saved == null) "Calibrating · looking for the board" else "Looking for the board", "Open the Sweet Gift board, and close any popup")
         sweetScan(session)
     }
@@ -1299,14 +1327,14 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         }) { px, ox, oy ->
             val pw = px.width; val ph = px.height   // ikke px i main.post: den holder 10-18 MB i live
             var found = at; var fresh = false
-            var board = at?.let { SweetGiftScanner.read(px, it) }
+            var board = at?.let { Speed.time(ToolId.SWEET, Speed.Part.READ) { SweetGiftScanner.read(px, it) } }
             // Den gemte kalibrering bruges kun, når brættet kan læses dér. Ellers måles der forfra.
             val old = known?.takeIf { it.fits(px) }?.let { SweetGiftScanner.Found(SweetGiftGrid(it.a, it.b, it.c), 0f) }
-            if (old != null) board = SweetGiftScanner.read(px, old)?.also { found = old }
+            if (old != null) board = Speed.time(ToolId.SWEET, Speed.Part.READ) { SweetGiftScanner.read(px, old) }?.also { found = old }
             val cached = old != null && found === old
             // Valgte felter gør brættet mørkt, så det ikke kan læses, men redigeringen er stadig åben.
             val editing = board == null && at != null && SweetGiftScanner.editing(px, at)
-            if (board == null && search && !editing) SweetGiftScanner.find(px)?.let { found = it.first; board = it.second; fresh = true }
+            if (board == null && search && !editing) Speed.time(ToolId.SWEET, Speed.Part.FIND) { SweetGiftScanner.find(px) }?.let { found = it.first; board = it.second; fresh = true }
             main.post {
                 if (s != session || sweet !== tr) return@post
                 failures = 0
@@ -1348,8 +1376,8 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         }
         sweetMissed = 0
         val board = seen.copy(swapsLeft = null)   // tallet kan være ulæseligt i et enkelt billede; brættet er det samme
-        sweetSettling = board != sweetLast
-        sweetLast = board
+        if (board == sweetLast) sweetRuns++ else { sweetLast = board; sweetRuns = 1 }
+        sweetSettling = sweetRuns < tr.need(board)
         if (sweetSettling) return
         // Under redigering er et bytte først brugt efter Complete, så planen og optællingen står stille imens.
         if (base == null || seen.bar != SweetGift.BarState.EDITING || !seen.sameAxes(base)) {
@@ -1361,7 +1389,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     private fun sweetSolve(b: SweetGift.Board) {
         val t0 = SystemClock.uptimeMillis()
-        val pl = SweetGift.solve(b, sweetLeft, if (prefs.sweetGold) SweetGift.Goal.GOLD_ITEMS else SweetGift.Goal.GOLDEN_GATE)
+        val pl = Speed.time(ToolId.SWEET, Speed.Part.SOLVE) { SweetGift.solve(b, sweetLeft, if (prefs.sweetGold) SweetGift.Goal.GOLD_ITEMS else SweetGift.Goal.GOLDEN_GATE) }
         sweetPlan = pl
         Log.i(TAG, "sweet: $b left=$sweetLeft swaps=${pl.swaps} gate=${pl.gateBefore}>${pl.gateAfter} gold=${pl.goldBefore}>${pl.goldAfter} in ${SystemClock.uptimeMillis() - t0} ms")
     }
@@ -1376,13 +1404,13 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         val base = sweetBase ?: return
         val pl = sweetPlan ?: return
         val swap = pl.nextSwap
-        val key = listOf(now, editing, sweetLeft, pl, g, ox, oy)
+        val key = listOf(now, editing, sweetLeft, sweet?.counted, pl, g, ox, oy)
         if (key == sweetShown) return
         sweetShown = key
         val moved = editing && (now.gates != base.gates || now.golds != base.golds)
         if (swap != null && !moved) marks?.showSweet(g, ox.toFloat(), oy.toFloat(), swap) else marks?.clear()
         val name = if (base.isGolden) "Golden Board" else "Sweet Gift"
-        val label = if (sweetLeft > 0) "$name · $sweetLeft swap${if (sweetLeft == 1) "" else "s"} left" else name
+        val label = if (sweetLeft > 0 && sweet?.counted == true) "$name · $sweetLeft swap${if (sweetLeft == 1) "" else "s"} left" else name
         if (moved) {
             val want = swap?.let { base.withSwap(it.from, it.to) }
             if (want != null && want.gates == now.gates && want.golds == now.golds) showHint("ok", label, "Tap Complete", "The rewards are in the right place")
@@ -1460,7 +1488,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             HeroTracker.Phase.PICK -> {
                 t ?: return
                 markHero(st, t)
-                if (st.sure) showHint("ok", "Find a Hero", "Pick the marked card", "Followed it through ${st.swaps} swaps") else showHint("err", "Find a Hero", "Best guess, not sure", "Some moves were too fast to see. Use the slowest speed")
+                if (st.sure) showHint("ok", "Find a Hero", "Pick the marked card", "Followed it through ${st.swaps} swaps") else showHint("err", "Find a Hero", "Not sure · this is a guess", "Some moves were too fast to see. Use the slowest speed")
             }
             HeroTracker.Phase.COVERED -> { marks?.clear(); showHint("spin", "Find a Hero", "Something covers the cards", "The answer is remembered") }
         }
@@ -1479,7 +1507,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (a == null) { heroTrouble("Paused", "Screen recording stops when you leave the game"); return }
         heroOld = true
         markHero(a.state, a.table)
-        showHint(if (a.state.sure) "ok" else "err", "Find a Hero", if (a.state.sure) "Pick the marked card" else "Best guess, not sure",
+        showHint(if (a.state.sure) "ok" else "err", "Find a Hero", if (a.state.sure) "Pick the marked card" else "Not sure · this is a guess",
             "Found before screen recording stopped", action = "Start again") { startTool(ToolId.HERO) }
     }
 
@@ -1528,6 +1556,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         mimic = mem as? MimicTracker ?: MimicTracker(); mimicAt = null; calibration.miss(); mimicCovered = 0; mimicShown = null; mimicTouchAt = 0L
         mimicAsked = null; mimicAdvice = null
         mimicGiveUpAt = SystemClock.uptimeMillis() + BINGO_WAIT_MS
+        stillLooking("Mimic Capture", "Press Capture Start, and close any popup") { mimicAt == null }
         showHint("spin", "Mimic Capture", if (saved == null) "Calibrating · looking for the board" else "Looking for the board", "Press Capture Start, and close any popup")
         mimicScan(session)
     }
@@ -1570,12 +1599,12 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         }) { px, ox, oy ->
             val pw = px.width; val ph = px.height   // ikke px i main.post: den holder 10-18 MB i live
             var found = at; var fresh = false
-            var read = at?.let { MimicScanner.read(px, it) }
+            var read = at?.let { Speed.time(ToolId.MIMIC, Speed.Part.READ) { MimicScanner.read(px, it) } }
             // Den gemte kalibrering bruges kun, når pladen kan læses dér. Ellers måles der forfra.
             val old = known?.takeIf { it.fits(px) }?.let { MimicScanner.Found(MimicGrid(it.a, it.b, it.c)) }
-            if (old != null) read = MimicScanner.read(px, old)?.also { found = old }
+            if (old != null) read = Speed.time(ToolId.MIMIC, Speed.Part.READ) { MimicScanner.read(px, old) }?.also { found = old }
             val cached = old != null && found === old
-            if (read == null && search) MimicScanner.find(px)?.let { found = it.first; read = it.second; fresh = true }
+            if (read == null && search) Speed.time(ToolId.MIMIC, Speed.Part.FIND) { MimicScanner.find(px) }?.let { found = it.first; read = it.second; fresh = true }
             main.post {
                 if (s != session || mimic !== tr) return@post
                 failures = 0
@@ -1612,11 +1641,13 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     private fun mimicAdvise(s: Int, tr: MimicTracker, st: MimicTracker.State, ox: Int, oy: Int) {
         mimicAsked = st; mimicAdvice = null; mimicFailed = false
+        val trust = tr.trust
         runOnSolver {
             val t0 = SystemClock.uptimeMillis()
             var failed = false
-            val a = try { Mimic.advise(st.open, st.at) { s != session || mimicAsked != st } } catch (e: OutOfMemoryError) { Log.w(TAG, "mimic: out of memory", e); failed = true; null }
-            Log.i(TAG, "mimic: at=${st.at} bombs=${Mimic.bombsLeft(st.open)} advice=$a in ${SystemClock.uptimeMillis() - t0} ms")
+            val a = try { Mimic.advise(st.open, st.at, st.bombs, trust) { s != session || mimicAsked != st } } catch (e: OutOfMemoryError) { Log.w(TAG, "mimic: out of memory", e); failed = true; null }
+            if (a != null) Speed.add(ToolId.MIMIC, Speed.Part.SOLVE, (SystemClock.uptimeMillis() - t0) * 1_000_000)
+            Log.i(TAG, "mimic: at=${st.at} bombs=${st.bombs} jumps=${tr.asUsual}/${tr.unusual} advice=$a in ${SystemClock.uptimeMillis() - t0} ms")
             main.post {
                 if (s != session || mimic !== tr || mimicAsked != st) return@post
                 // Samme stilling ville løbe tør igen: vent på, at den ændrer sig.
@@ -1638,7 +1669,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (now == mimicShown) return
         mimicShown = now
         if (a != null && a.cell >= 0) marks?.showMimic(g, ox.toFloat(), oy.toFloat(), a.cell) else marks?.clear()
-        val left = maxOf(0, Mimic.bombsLeft(st.open))
+        val left = maxOf(0, st.bombs)
         val label = "Mimic Capture · $left bomb${if (left == 1) "" else "s"} left"
         when (st.phase) {
             MimicTracker.Phase.COVERED -> hideHint()
@@ -1651,7 +1682,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 a == null && mimicFailed -> showHint("err", label, "Not enough memory for this turn", "Bomb a tile near the edge. The helper continues after it")
                 a == null -> showHint("spin", label, "Working out the best tile", null)
                 a.cell < 0 -> showHint("err", label, "No way to trap it from here", "You can still try, but every plan the helper knows fails")
+                a.chance == 1f && a.usual -> showHint("ok", label, "Bomb the marked tile", "Traps it if it jumps as it usually does · ${a.area} tiles inside")
                 a.chance == 1f -> showHint("ok", label, "Bomb the marked tile", "Safe plan · at least ${a.area} tiles inside")
+                mimic?.trust == true -> showHint("err", label, "Bomb the marked tile", "No sure plan from here. This only works if it takes another way than usual")
                 else -> showHint("ok", label, "Bomb the marked tile", "≈${(a.chance * 100).toInt().coerceIn(1, 99)} % chance · depends on where it jumps")
             }
         }
@@ -1664,7 +1697,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         tableCache?.takeIf { it.target == target }?.let { return it }
         return try {
             val t0 = SystemClock.uptimeMillis()
-            val t = assets.open(dev.grumb13.soulshelper.game.LuckyTable.asset(target)).use { dev.grumb13.soulshelper.game.LuckyTable.read(it) }
+            val t = Speed.time(ToolId.LUCKY, Speed.Part.LOAD) { assets.open(dev.grumb13.soulshelper.game.LuckyTable.asset(target)).use { dev.grumb13.soulshelper.game.LuckyTable.read(it) } }
             Log.i(TAG, "table $target: ${t.states} states in ${SystemClock.uptimeMillis() - t0} ms")
             tableCache = t; t
         } catch (e: Exception) {
@@ -1691,7 +1724,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             is Suggestion.FlipAll -> showHint("ok", label, "Claim the Round Reward, then Flip All",
                 "About ${sug.tickets} tickets for the rest. Cheaper than placing more blocks")
             Suggestion.Done -> showHint("ok", label, if (goal == 25) "Board complete" else "Goal reached",
-                "Claim the round reward, then Next Round if there is one")
+                if (goal == 25) "Claim the rewards" else "Claim the round reward. More tiles can still finish a line")
             Suggestion.NoBlock -> showHint("spin", label, "Waiting for the next block", null)
         }
     }
@@ -1711,13 +1744,17 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
      * [over]: på ældre Android skjules kun de af vores overlays, der ligger over dette område (null: alle).
      */
     private fun capture(s: Int, onFail: (Int) -> Unit, over: Rect? = null, done: (Pixels, Int, Int) -> Unit) = picture(s, onFail, 0, over) { bmp, x, y ->
+        val t = tool
         val px = try {
             val arr = IntArray(bmp.width * bmp.height)
             bmp.getPixels(arr, 0, bmp.width, 0, 0, bmp.width, bmp.height)
             Pixels(bmp.width, bmp.height, arr)
         } finally { bmp.recycle() }
+        Speed.add(t, Speed.Part.COPY, System.nanoTime() - copyFrom)
         if (s == session) done(px, x, y)
     }
+
+    private var copyFrom = 0L             // hvornår kopieringen begyndte (kun worker-tråden, til Speed)
 
     /** Som [capture], men [done] får selve billedet og skal slippe det igen. */
     private fun picture(s: Int, onFail: (Int) -> Unit, attempt: Int = 0, over: Rect? = null, done: (Bitmap, Int, Int) -> Unit) {
@@ -1743,9 +1780,12 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             }
         }, watch, SystemClock.uptimeMillis() + SHOT_TIMEOUT_MS)
         val win = if (ownWindowShots) gameWindow() else null
+        val t = tool
+        var asked = 0L                        // til Speed
 
         /** Kopien fra grafikkortet er 10-25 MB og sker derfor på [worker], aldrig på UI-tråden. */
         fun read(shot: ScreenshotResult) {
+            copyFrom = System.nanoTime()
             val hw = shot.hardwareBuffer
             try {
                 if (tok != capToken || s != session) return
@@ -1775,8 +1815,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             // Kun spillets vindue: vores egne overlays kommer ikke med, så intet flimmer.
             shotAt = SystemClock.uptimeMillis()
             try {
+                asked = System.nanoTime()
                 takeScreenshotOfWindow(win.id, onWorker, object : TakeScreenshotCallback {
-                    override fun onSuccess(shot: ScreenshotResult) = read(shot)
+                    override fun onSuccess(shot: ScreenshotResult) { Speed.add(t, Speed.Part.SHOT, System.nanoTime() - asked); read(shot) }
                     override fun onFailure(errorCode: Int) { main.post { failed(errorCode) } }
                 })
             } catch (e: Exception) { Log.w(TAG, "screenshot threw", e); fail(-3) }
@@ -1792,8 +1833,10 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 shotAt = SystemClock.uptimeMillis()
                 try {
                     // Svaret kommer på main, så overlays vises igen med det samme, også når [worker] er optaget.
+                    asked = System.nanoTime()
                     takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                         override fun onSuccess(shot: ScreenshotResult) {
+                            Speed.add(t, Speed.Part.SHOT, System.nanoTime() - asked)
                             restore()
                             if (runCatching { worker.execute { read(shot) } }.isFailure) { runCatching { shot.hardwareBuffer.close() }; release() }
                         }
@@ -1843,6 +1886,8 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         private const val UNDO_MS = 10_000L
         /** Så længe efter en pause starter værktøjet selv igen, når spillet er fremme. */
         private const val PAUSE_KEEP_MS = 1_800_000L
+        /** Så længe ledes der efter pladen, før spilleren bliver spurgt, om den er åben. */
+        private const val STILL_LOOKING_MS = 8_000L
         /** Så længe venter en start fra appen på, at spillet er åbnet. */
         private const val PENDING_MS = 120_000L
         /** Mindste tid mellem to skærmbilleder: 1 s på Android 11, derefter 333 ms. */
@@ -1864,6 +1909,8 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         private val ownWindowShots = Build.VERSION.SDK_INT >= 34
         /** Så længe ventes der på, at en runde starter. */
         private const val PET_WAIT_MS = 180_000L
+        /** Fra en rundes slutning til næste nedtælling går der mindst 8 s i spillet. */
+        private const val PET_AWAY_MS = 4000L
         /** Så længe ledes der efter bingopladen. */
         private const val BINGO_WAIT_MS = 30_000L
         private const val CALIBRATION_MS = 1_100L

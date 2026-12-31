@@ -359,7 +359,7 @@ class LogicMonteCarloSimTest {
 
             while (bombsLeft > 0 && Mimic.hops(open, at) != 0L && (Mimic.EDGE and Mimic.bit(at)) == 0L) {
                 val t0 = System.nanoTime()
-                val adv = Mimic.advise(open, at, bombsLeft)
+                val adv = Mimic.advise(open, at, bombsLeft, trust = false)   // her hopper den tilfældigt
                 val dt = System.nanoTime() - t0
                 if (latCount < latencies.size) latencies[latCount++] = dt
                 if (adv == null) { escaped = true; break }

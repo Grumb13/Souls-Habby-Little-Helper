@@ -43,6 +43,7 @@ class MimicScannerTest {
             assertNotNull("$t $w", r)
             assertEquals("$t $w", open, show(r!!.second.open)); assertEquals("$t $w", at, r.second.at)
             assertEquals(r.second, MimicScanner.read(px, r.first))
+            assertEquals("tæller $t $w", Mimic.bombsLeft(r.second.open), r.second.counted)
         }
     }
 
@@ -57,6 +58,7 @@ class MimicScannerTest {
             if (w == 0) println("scan: $name ${r!!.first.grid} at=${r.second.at} bomber=${Mimic.bombsLeft(r.second.open)} ${show(r.second.open).chunked(7)}")
             assertEquals("$name $w", at, r!!.second.at)
             assertEquals("$name $w", open, show(r.second.open))
+            assertEquals("tæller $name $w", if (at == 24) 10 else 1, r.second.counted)
         }
     }
 

@@ -413,7 +413,7 @@ class OrbitWheelView(
         val full = textPaint.measureText(ev.name)
         if (full > textW) textPaint.textSize = context.dp(TITLE_DP) * (textW / full * 0.98f).coerceAtLeast(0.8f)   // 2 % luft: bredden følger ikke størrelsen helt præcist
         val title = ellipsize(ev.name, textPaint, textW)
-        val sub = if (ev.tool != null) "Tap to start" else "Open guide"
+        val sub = ellipsize(ev.tool?.whenToStart ?: "Open guide", subPaint, textW)
         val tx = if (onRight) capsuleRect.right - pad else capsuleRect.left + pad
         textPaint.textAlign = if (onRight) Paint.Align.RIGHT else Paint.Align.LEFT
         subPaint.textAlign = textPaint.textAlign

@@ -6,7 +6,9 @@ import kotlin.math.abs
  * Følger heltekortet i Find a Hero. Bagsiderne er ens, men to kort bytter altid plads, og imens
  * er begge pladser tomme. Derfor er det nok at se, hvilke to pladser der blev tomme. Ren Kotlin.
  *
- * Et bytte varer kun 0,2-0,3 s, så der skal mange billeder i sekundet til (målt: 30 er nok, 15 ikke).
+ * Et bytte varer kun 0,1-0,3 s, og telefonen kan tabe billeder imens. Derfor tæller hvert billede for sig: ét billede,
+ * hvor netop to pladser er tomme, er nok til at kende byttet. Om et helt bytte er gået tabt, ses på antallet og takten,
+ * se [certain].
  */
 class HeroTracker {
     /** COVERED: svaret er fundet, men noget (en popup, notifikationer) ligger over kortene. Svaret huskes. */
@@ -27,8 +29,17 @@ class HeroTracker {
 
     private var light = 1f
     private var peak = FloatArray(0)
-    private var prevE = FloatArray(0)
-    private var dipped = BooleanArray(0)
+    /** Byttet, der er i gang: de to pladser, hvornår det er set første og sidste gang, og hvor tomme de er blevet igen. */
+    private var pairA = -1
+    private var pairB = -1
+    private var pairFrom = 0L
+    private var pairTo = 0L
+    private var low = 1f
+    /** Hvert afsluttet bytte: set fra og til. */
+    private val from = ArrayList<Long>()
+    private val to = ArrayList<Long>()
+    /** Et billede kunne ikke forklares med ét bytte. */
+    private var mixed = false
     private var back = FloatArray(0)
     private var backAt = 0L
     private var moving = false
@@ -86,7 +97,7 @@ class HeroTracker {
             Phase.FLIP -> if (now - phaseAt > FLIP_MS) reset()
             Phase.SHUFFLE -> {
                 if (moving && now - movedAt > STUCK_MS) reset()
-                else if (!moving && state.swaps > 0 && now - stillAt >= END_MS) state = state.copy(phase = Phase.PICK)
+                else if (!moving && state.swaps > 0 && now - stillAt >= rest()) state = state.copy(phase = Phase.PICK, sure = certain())
             }
             Phase.PICK -> if (!cover(now) && moving && now - movedAt > LONG_MS) reset()
             else -> {}
@@ -106,7 +117,7 @@ class HeroTracker {
     private fun uncover(e: FloatArray, now: Long): Boolean {
         if (e.all { it > 0.8f }) { reset(); return true }
         if (e.any { abs(it) >= MOVED }) return false
-        peak.fill(0f); dipped.fill(false); e.copyInto(prevE)
+        peak.fill(0f); pairA = -1
         moving = false; stillAt = now; allAt = 0L; fewAt = 0L; picked = false
         state = state.copy(phase = Phase.PICK)
         return true
@@ -167,7 +178,7 @@ class HeroTracker {
 
     private fun begin(now: Long) {
         val sz = table!!.size
-        peak = FloatArray(sz); prevE = FloatArray(sz); dipped = BooleanArray(sz)
+        peak = FloatArray(sz); pairA = -1; from.clear(); to.clear(); mixed = false
         moving = false; movedAt = 0L; allAt = 0L; fewAt = 0L; picked = false; stillAt = now; beginAt = now; maxGap = 0; frames = 0
         state = state.copy(phase = Phase.SHUFFLE, swaps = 0, sure = true)
     }
@@ -179,23 +190,11 @@ class HeroTracker {
         if (shuffling) {
             frames++
             if (gap > maxGap) maxGap = gap
-            // Midt i et bytte skal billederne komme tæt. Mellem to bytter står kortene stille et øjeblik,
-            // men en lang pause kan have skjult et helt bytte.
-            if (gap > (if (moving) GAP_MS else PAUSE_MS)) state = state.copy(sure = false)
         }
         // Alle kort er væk: runden er slut.
         if (e.all { it > 0.8f }) { reset(); return }
         if (busy) {
-            if (moving) {
-                // To bytter lige efter hinanden: enten begge er på plads, eller et fælles kort dykkede og løftes igen med et 3. kort.
-                val (a, b) = top()
-                val bothLanded = peak[b] >= SWAPPED && abs(e[a]) < MOVED && abs(e[b]) < MOVED
-                val sharedNext = peak[b] >= SWAPPED &&
-                    ((abs(e[a]) < MOVED && dipped[b] && e[b] > prevE[b] + REBOUND) ||
-                        (abs(e[b]) < MOVED && dipped[a] && e[a] > prevE[a] + REBOUND)) &&
-                    e.indices.any { it != a && it != b && e[it] >= MOVED }
-                if (bothLanded || sharedNext) { swap(a, b); peak.fill(0f); dipped.fill(false); movedAt = now }
-            }
+            watch(e, now)
             if (!moving) movedAt = now
             moving = true
             if (state.phase == Phase.PICK) {
@@ -203,22 +202,19 @@ class HeroTracker {
                 else { allAt = 0L; if (fewAt == 0L) fewAt = now; if (now - fewAt >= PICK_MS) picked = true }
                 if (cover(now)) return
             }
-            for (i in e.indices) {
-                if (e[i] > peak[i]) peak[i] = e[i]
-                if (peak[i] >= SWAPPED && e[i] < peak[i] * DIP_RATIO) dipped[i] = true
-            }
+            for (i in e.indices) if (e[i] > peak[i]) peak[i] = e[i]
         } else {
             if (moving) {
                 val (a, b) = top()
-                if (peak[b] >= SWAPPED) swap(a, b)
+                if (pairA >= 0) swap()
+                else if (peak[b] >= SWAPPED) { mixed = true; pairA = a; pairB = b; pairFrom = movedAt; pairTo = now; swap() }   // aldrig set tomme samtidig
                 else if (!shuffling && (peak[a] >= SWAPPED || now - movedAt >= PICK_MS)) { reset(); return }   // spilleren vendte et kort
-                else if (shuffling && peak[a] >= SWAPPED) state = state.copy(sure = false)
-                peak.fill(0f); dipped.fill(false); moving = false; stillAt = now
+                else if (shuffling && peak[a] >= SWAPPED) mixed = true
+                peak.fill(0f); moving = false; stillAt = now
             }
             allAt = 0L; fewAt = 0L; picked = false
-            if (shuffling && now - stillAt >= END_MS && state.swaps > 0) state = state.copy(phase = Phase.PICK)
+            if (shuffling && state.swaps > 0 && now - stillAt >= rest()) state = state.copy(phase = Phase.PICK, sure = certain())
         }
-        e.copyInto(prevE)
         // Et åbent kort bliver liggende (PICK), eller noget andet dækker kortene (SHUFFLE). Ligger kortene stille,
         // huskes helten, uanset hvor længe spilleren venter; HelperService slukker kun optagelsen, når der ikke er noget at huske.
         if (moving && now - movedAt > (if (state.phase == Phase.PICK) LONG_MS else STUCK_MS)) reset()
@@ -230,13 +226,44 @@ class HeroTracker {
         return o[0] to o[1]
     }
 
-    private fun swap(a: Int, b: Int) {
-        // En tredje tom plads betyder, at to bytter er set som ét.
-        val third = peak.indices.filter { it != a && it != b }.maxOf { peak[it] }
-        val s = state.slot
-        state = state.copy(phase = Phase.SHUFFLE, slot = if (s == a) b else if (s == b) a else s,
-            swaps = state.swaps + 1, sure = state.sure && third < MIXED)
+    /** Hvilket bytte viser dette billede? Er det et andet end det, der var i gang, er det forrige slut. */
+    private fun watch(e: FloatArray, now: Long) {
+        var a = -1; var b = -1; var third = 0f
+        for (i in e.indices) when {
+            a < 0 || e[i] > e[a] -> { if (b >= 0) third = maxOf(third, e[b]); b = a; a = i }
+            b < 0 || e[i] > e[b] -> { if (b >= 0) third = maxOf(third, e[b]); b = i }
+            else -> third = maxOf(third, e[i])
+        }
+        if (e[b] < SWAPPED) { if (pairA >= 0) low = minOf(low, maxOf(e[pairA], e[pairB])); return }
+        if (third >= MIXED) { if (state.phase == Phase.SHUFFLE) mixed = true; return }
+        val x = minOf(a, b); val y = maxOf(a, b)
+        // Samme par to gange i træk: de var næsten på plads og letter så igen.
+        val again = x == pairA && y == pairB && e[b] > low + REBOUND
+        if (pairA >= 0 && (x != pairA || y != pairB || again)) { swap(); peak.fill(0f); movedAt = now }
+        if (pairA < 0) { pairA = x; pairB = y; pairFrom = now; low = 1f }
+        pairTo = now
     }
+
+    private fun swap() {
+        val a = pairA; val b = pairB; val s = state.slot
+        from += pairFrom; to += pairTo; pairA = -1
+        state = state.copy(phase = Phase.SHUFFLE, slot = if (s == a) b else if (s == b) a else s, swaps = state.swaps + 1)
+    }
+
+    /**
+     * Er alle bytter set? Kom billederne tæt hele vejen, kan intet være skjult. Ellers skal antallet være det, spillet
+     * plejer at bruge, og bytterne skal ligge i fast takt uden plads til et mere.
+     */
+    private fun certain(): Boolean {
+        if (mixed) return false
+        if (maxGap <= GAP_MS) return true
+        if (state.swaps != usualSwaps(table!!.size)) return false
+        val beat = (1 until from.size).map { from[it] - from[it - 1] }.sorted().let { it[it.size / 2] }
+        return (1 until from.size).all { from[it] - to[it - 1] < beat }
+    }
+
+    /** Så længe skal kortene ligge stille før svaret. Er alle spillets bytter set, og er de sikre, kan svaret komme før. */
+    private fun rest() = if (state.swaps == usualSwaps(table!!.size) && certain()) QUICK_MS else END_MS
 
     private fun reset() { state = State(Phase.SEEK); table = null; moving = false; movedAt = 0L; findAt = -FIND_MS; candidate = -1 }
 
@@ -244,14 +271,15 @@ class HeroTracker {
         private const val MOVED = 0.09f
         private const val SWAPPED = 0.20f
         private const val MIXED = 0.35f
-        private const val DIP_RATIO = 0.45f
-        private const val REBOUND = 0.04f
+        private const val REBOUND = 0.15f
         private const val FIND_MS = 100L
-        // Må ikke hæves: 80 ms gav forkerte svar med sure=true på en rigtig optagelse med tabte billeder, 65 ms gav ingen.
-        private const val GAP_MS = 65L
-        private const val PAUSE_MS = 150L
+        /** Kommer billederne så tæt, er der altid et af hvert bytte. Må ikke hæves: 65 ms skjulte et helt bytte i en rigtig optagelse. */
+        private const val GAP_MS = 50L
+        /** Antal bytter i en runde, målt i en rigtig optagelse: to runder af hver slags. 0: ukendt. */
+        private fun usualSwaps(cards: Int) = when (cards) { 3 -> 9; 4 -> 12; 6 -> 15; else -> 0 }
         private const val BACK_MS = 60L
         private const val END_MS = 500L
+        private const val QUICK_MS = 200L
         private const val FLIP_MS = 2_500L
         private const val PICK_MS = 150L
         /** Længere end to bytter lige efter hinanden kan få alle tre kort til at være i bevægelse. */

@@ -167,7 +167,6 @@ class MarkView(ctx: Context) : View(ctx) {
     fun showPets(g: PetGrid, ox: Float, oy: Float, st: PetMemory.State) {
         clear()
         petGrid = g; pets = st; this.ox = ox; this.oy = oy
-        if (st.phase == PetMemory.Phase.PLAY && st.next >= 0) startAnim(1400, true)
     }
 
     private var bingoGrid: BingoGrid? = null
@@ -225,11 +224,12 @@ class MarkView(ctx: Context) : View(ctx) {
     fun showHero(card: android.graphics.RectF, sure: Boolean) {
         clear()
         hero = card; heroSure = sure; ox = 0f; oy = 0f
-        startAnim(1400, true)
+        if (sure) startAnim(1400, true)
     }
 
     private fun drawHero(c: Canvas, r: android.graphics.RectF) {
-        val col = if (heroSure) Ui.CYAN else 0xFFFFB45C.toInt()
+        if (!heroSure) { drawHeroGuess(c, r); return }
+        val col = Ui.CYAN
         val rad = r.width() * 0.08f; val grow = context.dp(3f) + context.dp(3f) * sin(t * Math.PI.toFloat())
         p.shader = null; p.style = Paint.Style.STROKE
         p.strokeWidth = context.dp(8f); p.color = Ui.withAlpha(col, 70)
@@ -237,6 +237,22 @@ class MarkView(ctx: Context) : View(ctx) {
         p.strokeWidth = context.dp(3f); p.color = col
         c.drawRoundRect(r, rad, rad, p)
     }
+
+    /** Et gæt må ikke ligne et svar: stiplet, stille ramme og et spørgsmålstegn i hjørnet. */
+    private fun drawHeroGuess(c: Canvas, r: android.graphics.RectF) {
+        val col = 0xFFFFB45C.toInt(); val rad = r.width() * 0.08f
+        p.shader = null; p.style = Paint.Style.STROKE
+        p.strokeWidth = context.dp(3f); p.color = col; p.pathEffect = heroDash
+        c.drawRoundRect(r, rad, rad, p)
+        p.pathEffect = null
+        val br = context.dp(13f)
+        p.style = Paint.Style.FILL
+        p.color = 0xE60B0B1A.toInt(); c.drawCircle(r.left, r.top, br + context.dp(1.5f), p)
+        p.color = col; c.drawCircle(r.left, r.top, br, p)
+        p.color = 0xFF0B0B1A.toInt(); p.textAlign = Paint.Align.CENTER; p.typeface = Ui.HEAVY; p.textSize = br * 1.4f
+        c.drawText("?", r.left, r.top - (p.ascent() + p.descent()) / 2, p)
+    }
+    private val heroDash = android.graphics.DashPathEffect(floatArrayOf(ctx.dp(9f), ctx.dp(7f)), 0f)
 
     private var tiles: List<PointF>? = null
     private var tileW = 0f
@@ -366,11 +382,6 @@ class MarkView(ctx: Context) : View(ctx) {
             p.strokeWidth = context.dp(if (hot) 3.5f else 2f)
             p.color = Ui.withAlpha(col, if (hot || !play) 255 else 150)
             c.drawRoundRect(x - hw, y - hh, x + hw, y + hh, rad, rad, p)
-            if (hot) {
-                val o = context.dp(5f) * t
-                p.color = Ui.withAlpha(col, ((1f - t) * 220).toInt())
-                c.drawRoundRect(x - hw - o, y - hh - o, x + hw + o, y + hh + o, rad + o, rad + o, p)
-            }
             // Tallet sidder i hjørnet, så motivet stadig kan ses.
             val br = (if (hot) 15f else 12f) * g.scale
             val bx = x - hw + br * 0.9f; val by = y - hh + br * 0.9f

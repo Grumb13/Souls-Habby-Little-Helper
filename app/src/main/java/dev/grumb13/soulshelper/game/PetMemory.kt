@@ -10,6 +10,10 @@ package dev.grumb13.soulshelper.game
  *    så en halv vending bliver rettet.
  *
  * Motiver findes kun to gange, så et udseende på flere kort end det må være bagsiden.
+ *
+ * Er alle seks par set i nedtællingen, er runden låst ([locked]): så kan et enkelt mærkeligt billede (genskin,
+ * et kort midt i en vending) ikke slette noget, og et par tæller som fundet, så snart begge kort er vendt,
+ * uanset i hvilken rækkefølge og hvor hurtigt spilleren tager dem.
  */
 class PetMemory {
     enum class Phase {
@@ -23,8 +27,10 @@ class PetMemory {
     /**
      * [pair]: parnummer 0–5 pr. kort, -1 når makkeren ikke kendes. [open]: kort, der ikke ligger med bagsiden op.
      * [next]: det par, der foreslås. [partner]: det ene kort er vendt, så dette er makkeren (ellers -1).
+     * [checking]: tilbage efter en pause, og det er ikke set endnu, om det er den samme runde. Så foreslås intet.
      */
-    data class State(val phase: Phase, val pair: List<Int>, val done: Set<Int>, val open: Set<Int>, val next: Int, val partner: Int) {
+    data class State(val phase: Phase, val pair: List<Int>, val done: Set<Int>, val open: Set<Int>, val next: Int, val partner: Int,
+                     val checking: Boolean = false) {
         val known: Int get() = pair.filter { it >= 0 }.distinct().size
     }
 
@@ -39,7 +45,18 @@ class PetMemory {
     private var maybeDone = emptySet<Int>()    // par set åbent i sidste aflæsning
     private val odd = HashSet<Int>()           // kort, der viste noget andet end det, vi huskede
     private var strangeRuns = 0
+    private var locked = false                 // alle seks par er set i nedtællingen
+    private var down = false                   // kortene er set vendt om efter nedtællingen
+    private var check = false                  // tilbage efter en pause: passer hukommelsen stadig?
+    private val confirmed = HashSet<Int>()     // fundne kort, der har ligget åbne i to aflæsninger
+    private val gone = HashSet<Int>()          // tomme pladser, der er godtaget som fjernede par
+    private var misfits = 0                    // aflæsninger i træk efter en pause, hvor et kort ikke passede
+    private var dealing = false                // pladen blev tømt: vent på, at kortene er delt ud
+    private var against = 0                    // låst runde: gange et kort tydeligt viste et andet kendt dyr end det huskede
     private val rejected = HashSet<Pair<Int, Int>>()   // par, spillet har vendt om igen (laveste kort først)
+
+    /** Værktøjet var væk (spillet minimeret, skærmen låst). Foreslå intet, før et åbent kort passer til det huskede. */
+    fun resumed() { check = faces.any { it != null }; prev = null; misfits = 0 }
 
     fun onReading(cards: List<CardLook>?): State {
         if (cards == null) { prev = null; return state(Phase.COVERED, emptySet(), null) }
@@ -48,6 +65,8 @@ class PetMemory {
         fun stable(i: Int) = last != null && last[i].same(cards[i])
         learnBack(cards)
         val b = back
+        // Midt i en vending ligner alle kort hinanden uden at være bagsider. Det er hverken åbne kort eller fundne par.
+        if (b != null && commonBack(cards, BACK_SWITCH)?.same(b) == false) return passing()
         val isBack = BooleanArray(cards.size) { b != null && cards[it].same(b) }
 
         val seen = clearPairs(cards)
@@ -57,20 +76,54 @@ class PetMemory {
             val partner = partners()
             val idx = seen.indices.filter { seen[it] >= 0 }
             val moved = idx.any { partner[it] >= 0 && partner[it] != seen[it] }
-            val other = idx.count { faces[it]?.sameMotif(cards[it]) == false } > idx.size / 2
+            // Den færdige plade skifter udseende. Ligger alle par, hvor vi husker dem, er det den samme (tilfældigt: under 1 af 3000).
+            val other = idx.any { partner[it] != seen[it] } && idx.count { faces[it]?.sameMotif(cards[it]) == false } > idx.size / 2
+            // Alle par er fundet, og et genskin dækker et af dem: det er stadig den samme færdige plade.
+            if (done.size == cards.size && clear * 2 < cards.size) return state(Phase.DONE, cards.indices.toSet(), cards)
             // Alt kan kun ligge åbent under spillet, når næsten alle par er fundet (og faktisk kendt).
             val restarted = played && (done.size < clear * 2 - 4 || faces.count { it != null } < clear * 2 - 4)
             if (moved || other || restarted) { forget(); played = false }
+            check = false   // enten passer pladen, eller også er den lige lært forfra
             for (i in idx) if (!sure[i]) { faces[i] = cards[i]; sure[i] = true }
+            if (!played && partners().all { it >= 0 } && sure.all { it }) locked = true
             if (!played) return state(Phase.LOOK, cards.indices.toSet(), cards)
             if (clear * 2 == cards.size) { done.addAll(cards.indices); return state(Phase.DONE, cards.indices.toSet(), cards) }
         }
         if (b == null) return state(if (faces.any { it != null }) Phase.LOOK else Phase.WAITING, emptySet(), cards)
 
+        // Fire pladser, der bliver tomme uden at være fjernede par: runden er slut, og kortene deles ud på ny.
+        val empty = cards.indices.filter { cards[it].flat && stable(it) && !isBack[it] }
+        if (faces.any { it != null } && empty.count { it !in gone } >= 4) { newRound(); dealing = true }
+        // Et fundet par, spillet fjerner, tømmer højst få pladser ad gangen.
+        gone += empty.filter { it in done }
+        if (dealing) { if (empty.isNotEmpty()) return state(Phase.WAITING, emptySet(), cards); dealing = false }
         val open = cards.indices.filterTo(HashSet()) { !isBack[it] }
+        if (cards.indices.count { isBack[it] && stable(it) } >= 10) down = true
+        if (check) {
+            // Fundne kort ser varigt anderledes ud (19-26 fra det huskede), så spørg, hvilket husket dyr kortet ligner mest.
+            val mate = partners()
+            val still = open.filter { !cards[it].flat && stable(it) && faces[it] != null }
+            fun own(i: Int) = faces[i]!!.distance(cards[i])
+            fun next(i: Int) = faces.indices.filter { it != i && it != mate[i] && faces[it] != null }.minOfOrNull { faces[it]!!.distance(cards[i]) } ?: Float.MAX_VALUE
+            val misfit = still.any { val d = own(it); d > OTHER && (d > FOREIGN || next(it) < d) }
+            misfits = if (misfit) misfits + 1 else 0
+            // Ét dyr kan ligge på samme plads i to runder; to forskellige gør det næppe. Et helt nyt par, der ligger, hvor
+            // vi husker det, er også nok: det sker kun i ca. 1,5 % af tilfældene i en anden runde.
+            val like = still.filter { val d = own(it); d < FOUND && next(it) > d * FIT_MARGIN }
+            val fits = like.map { if (mate[it] >= 0) minOf(it, mate[it]) else it }.toSet()
+            val newPair = like.any { it !in done && mate[it] in like && mate[it] !in done }
+            when {
+                open.isEmpty() -> if (done.isNotEmpty()) newRound()   // fundne kort bliver liggende åbne
+                misfit -> if (misfits >= MISFITS) newRound()   // ét billede kan være genskin
+                (fits.size >= 2 || newPair) && done.none { isBack[it] } -> check = false
+            }
+            // Lær intet imens: et kort fra en ny runde ville ellers passe til sig selv i næste billede.
+            if (check) return state(Phase.PLAY, open, cards)
+        }
+        // Alt er vendt om, efter at et par var fundet i en låst runde: runden er slut.
+        if (locked && open.isEmpty() && confirmed.isNotEmpty() && cards.indices.all { stable(it) }) newRound()
+        if (open.isEmpty() && faces.all { it == null }) return state(Phase.WAITING, emptySet(), cards)
         val anyBack = open.size < cards.size
-        // Alle kort ligger med bagsiden op, efter at flere par var fundet: ny runde. Ét par: se closeAgain.
-        if (open.isEmpty() && done.size >= 4) forget()
         closeAgain(isBack, ::stable)
 
         val partnerNow = partners()
@@ -91,10 +144,8 @@ class PetMemory {
             !cards[it].flat && it !in done && faces[it]?.sameMotif(cards[it]) != true &&
                 !foundBefore(it) && !matchEffect(it)
         }
-        if (strange.size > MAX_STRANGE) {
-            // Midt i vendingen efter nedtællingen ser alle kort fremmede ud i et billede eller to: blink ikke.
-            val turning = !played && strangeRuns++ < 2 && faces.any { it != null }
-            return state(if (turning) Phase.LOOK else Phase.COVERED, emptySet(), null)
+        if (strange.size > MAX_STRANGE && !(locked && anyBack)) {
+            return passing()
         }
         strangeRuns = 0
         if (anyBack) played = true
@@ -105,10 +156,15 @@ class PetMemory {
         // Et lukket par bliver stående, til closeAgain har set det to gange; ellers ville det blive foreslået igen.
         done.removeAll { isBack[it] && (partner[it] < 0 || partner[it] !in done) }
         val both = open.filterTo(HashSet()) { partner[it] >= 0 && partner[it] in open && stable(it) && stable(partner[it]) }
+        val before = done.toSet()
         done += both intersect maybeDone
+        confirmed += both intersect maybeDone
+        // Låst runde: vent ikke på genskinnet over parret. Lægges kortene om igen, retter closeAgain det. Højst to par
+        // ad gangen, for så hurtigt trykker ingen: flere på én gang er noget, der ligger ovenpå.
+        if (locked && down) open.filter { it !in done && partner[it] >= 0 && partner[it] in open }.let { if (it.size <= 4) done += it }
         maybeDone = both
         // Tomme pladser, mens der stadig ligger kort: kun tilføj i par (eller kendte makkere), så done aldrig bliver ulige.
-        if (anyBack) {
+        if (anyBack && !locked) {
             val flats = open.filter { it !in done && cards[it].flat && stable(it) }
             val pairFlats = flats.filter { i ->
                 val p = partner[i]
@@ -118,6 +174,7 @@ class PetMemory {
             val remFlats = flats.filter { it !in done }
             if (remFlats.size % 2 == 0) done += remFlats
         }
+        gone += done.filter { it !in before && cards[it].flat }
         return state(if (done.size == cards.size) Phase.DONE else Phase.PLAY, open, cards)
     }
 
@@ -129,31 +186,60 @@ class PetMemory {
         val partner = partners()
         val closed = done.filter { isBack[it] && stable(it) && partner[it] >= 0 }
             .map { minOf(it, partner[it]) to maxOf(it, partner[it]) }.toSet()
-        if (closed.size > 1) { forget(); return }
-        for (p in closed) { rejected += p; done -= p.first; done -= p.second; maybeDone = emptySet() }
+        if (closed.count { it.first in confirmed } > 1) { forget(); return }
+        for (p in closed) {
+            if (!locked || p.first in confirmed) rejected += p
+            for (i in listOf(p.first, p.second)) { confirmed -= i; done -= i }
+            maybeDone = emptySet()
+        }
     }
 
     /** Husk de kort, der ligger åbne, og opdag, når hukommelsen er fra en anden plade. */
     private fun learn(cards: List<CardLook>, open: Set<Int>, strange: List<Int>, stable: (Int) -> Boolean) {
+        if (locked) {
+            // Kun et kort, der to gange i alt tydeligt viser et andet kendt dyr, kan vælte en låst runde.
+            val partner = partners()
+            for (i in open) {
+                if (i in done || cards[i].flat || !stable(i)) continue
+                val own = faces[i]!!.distance(cards[i])
+                if (own > OTHER && faces.indices.any { it != i && it != partner[i] && faces[it]!!.distance(cards[i]) < PARTLY }) against++
+            }
+            if (against >= 2) startOver(cards, open, stable)
+            return
+        }
         if (strange.size > 2) return           // spilleren kan kun have to kort vendt
         for (i in open) {
-            if (i in done || cards[i].flat) continue
+            if (i in done || cards[i].flat || back?.let { it.distance(cards[i]) < NEAR_BACK } == true) continue
             if (faces[i] == null || !sure[i]) { faces[i] = cards[i]; sure[i] = stable(i); continue }
             if (i !in strange || !stable(i)) continue
             // Et kendt motiv på en forkert plads, eller to kort, der ikke passer: det er en ny plade.
             odd += i
             val elsewhere = faces.indices.any { it != i && faces[it]?.sameMotif(cards[i]) == true }
             if (elsewhere || odd.size >= 2) {
-                forget()
-                for (j in open) if (!cards[j].flat) { faces[j] = cards[j]; sure[j] = stable(j) }
+                startOver(cards, open, stable)
                 return
             }
         }
     }
 
+    /** Hukommelsen var fra en anden plade: behold kun det, der ligger åbent nu. */
+    private fun startOver(cards: List<CardLook>, open: Set<Int>, stable: (Int) -> Boolean) {
+        forget()
+        for (j in open) if (!cards[j].flat) { faces[j] = cards[j]; sure[j] = stable(j) }
+    }
+
+    private fun newRound() { forget(); played = false; check = false }
+
     private fun forget() {
         faces.fill(null); sure.fill(false); number.fill(-1)
-        done.clear(); odd.clear(); rejected.clear(); maybeDone = emptySet()
+        done.clear(); confirmed.clear(); gone.clear(); odd.clear(); rejected.clear(); maybeDone = emptySet()
+        locked = false; down = false; against = 0
+    }
+
+    /** Intet at lære af dette billede. Lige efter nedtællingen er det kortene, der vendes: blink ikke. */
+    private fun passing(): State {
+        val turning = !played && strangeRuns++ < 2 && faces.any { it != null }
+        return state(if (turning) Phase.LOOK else Phase.COVERED, emptySet(), null)
     }
 
     /** Den første bagside godtages straks; en forkert (fx midt i en vending) afløses, når en anden ses to gange. */
@@ -181,12 +267,13 @@ class PetMemory {
             turned.size == 1 && partner[turned[0]] < 0 -> -1
             else -> number.indices.filter { number[it] >= 0 && it !in done }.minOfOrNull { number[it] } ?: -1
         }
-        return State(phase, number.toList(), done.toSet(), open, next, to)
+        return if (check) State(phase, List(PetGrid.CARDS) { -1 }, done.toSet(), open, -1, -1, true) else State(phase, number.toList(), done.toSet(), open, next, to)
     }
 
     /** Makkeren til hvert husket kort (-1: ukendt). Er kun to kort tilbage, hører de sammen. */
     private fun partners(): IntArray {
-        fun no(i: Int, j: Int) = (minOf(i, j) to maxOf(i, j)) in rejected
+        // Et fundet kort har sin makker blandt de fundne, også når et nyt kort bliver læst midt i en vending og ligner det.
+        fun no(i: Int, j: Int) = (i in done) != (j in done) || (minOf(i, j) to maxOf(i, j)) in rejected
         val best = IntArray(faces.size) { i ->
             val a = faces[i] ?: return@IntArray -1
             var at = -1; var bd = CardLook.SAME
@@ -211,6 +298,17 @@ class PetMemory {
         private const val MARGIN = 1.6f
         /** Under dette er den synlige del af et dækket kort det samme motiv. Rigtigt billede: dækkede par ≤ 11,1, andre ≥ 15,2. */
         private const val PARTLY = 13f
+        /** Over dette er det et andet dyr. Et valgt kort med guldkant ligger op til 17,3 fra det huskede. */
+        private const val OTHER = 25f
+        /** Så langt fra det huskede er et kort et helt andet, også når dyret ikke kendes. */
+        private const val FOREIGN = 40f
+        /** Et fundet kort ligger op til 27 fra det huskede, og så meget længere væk skal det næste dyr være. */
+        private const val FOUND = 30f
+        private const val FIT_MARGIN = 1.3f
+        /** Tættere på bagsiden er et kort midt i en vending. Rigtigt billede: dyrene ligger mindst 28 fra bagsiden. */
+        private const val NEAR_BACK = 20f
+        /** Så mange aflæsninger i træk skal et kort være forkert efter en pause, før runden er en anden. */
+        private const val MISFITS = 3
 
         /**
          * Makkeren til hvert kort, der tydeligt ligner præcis ét andet; ellers -1. Går alle 12 ikke op, er noget

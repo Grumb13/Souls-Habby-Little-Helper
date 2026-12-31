@@ -21,7 +21,8 @@ data class MimicGrid(val cx: Float, val cy: Float, val scale: Float) {
  * venstre og højre side, så genstande, mimic'en har tabt midt på et felt, ikke forstyrrer.
  */
 object MimicScanner {
-    data class Reading(val open: Long, val at: Int)
+    /** [counted]: bomber tilbage ifølge spillets egen tæller. Null: den kunne ikke læses. */
+    data class Reading(val open: Long, val at: Int, val counted: Int? = null)
     class Found(val grid: MimicGrid)
 
     fun find(px: Pixels): Pair<Found, Reading>? {
@@ -98,7 +99,10 @@ object MimicScanner {
             if (l in DARK..LIGHT) return null
             if (l > LIGHT) open = open or Mimic.bit(i)
         }
-        return Reading(open, at).takeIf { Mimic.bombsLeft(open) in 0..Mimic.BOMBS }
+        // En plade begynder med omkring 14 huller. Tælleren afgør, præcis hvor mange det var; giver den ikke mening, tæller den ikke.
+        val left = Mimic.bombsLeft(open)
+        val counted = MimicCounter.read(s, g)?.takeIf { it - left in -SPREAD..SPREAD }
+        return Reading(open, at, counted).takeIf { left in -SPREAD..Mimic.BOMBS + SPREAD && (counted != null || left >= 0) }
     }
 
     /** Antal feltsider (ud af 98) med stenens farve (lys eller mørk): svagt varm grå. Himmel, vand og ramme har en anden tone. */
@@ -168,4 +172,5 @@ object MimicScanner {
     private const val DARK = 108
     private const val LIGHT = 124
     private const val MASK = 60
+    private const val SPREAD = 4
 }

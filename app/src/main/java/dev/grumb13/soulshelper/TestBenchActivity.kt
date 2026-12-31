@@ -1018,7 +1018,8 @@ private class SweetBenchView(ctx: Context, private val onStatus: (String) -> Uni
                 val x = g.cx + 1.4f * pitch
                 label(c, "$left", x - 14f * k, by, 14f * k); label(c, "/", x - 7f * k, by, 14f * k); label(c, "2", x, by, 14f * k)
             }
-            else -> label(c, "Rewards cannot be changed during drawing.", g.cx - 0.6f * pitch, by, 13f * k)
+            // Lysebrun som i spillet: scanneren kender den låste bjælke på, at teksten næsten ikke lyser op.
+            else -> label(c, "Rewards cannot be changed during drawing.", g.cx - 0.6f * pitch, by, 13f * k, 0xFFDCC4B6.toInt())
         }
     }
 }

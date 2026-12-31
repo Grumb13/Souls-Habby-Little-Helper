@@ -172,9 +172,9 @@ class PetMemoryTest {
         repeat(2) { run.see(board(gone = gone) { false }) }
         val s = run.see(board(gone = gone) { false })
         assertEquals(gone, s.done); assertEquals(6, s.known)
-        val all = (0 until 12).toSet()
-        repeat(2) { run.see(board(gone = all) { false }) }
-        assertEquals(Phase.DONE, run.see(board(gone = all) { false }).phase)
+        val away = gone.toHashSet()
+        for (i in 0 until 12) if (away.add(i)) { away += partners[i]; repeat(3) { run.see(board(gone = away) { false }) } }
+        assertEquals(Phase.DONE, run.see(board(gone = away) { false }).phase)
     }
 
     @Test fun learnsCardsTurnedOneAtATime() {
@@ -308,13 +308,19 @@ class PetMemoryTest {
         val run = Run()
         run.see(board(order = List(12) { 0 }) { true })   // alle ens, men ikke bagsiden
         val s = List(3) { run.see(board { false }) }.last()
-        assertEquals(Phase.PLAY, s.phase); assertEquals(emptySet<Int>(), s.open)
+        assertEquals("intet husket: vent på kortene", Phase.WAITING, s.phase); assertEquals(emptySet<Int>(), s.open)
+    }
+
+    /** Lærer [pairs] par ved at vende ét kort ad gangen, altså uden en nedtælling. */
+    private fun Run.turnOneAtATime(pairs: Int = 6) {
+        see(board { false })
+        for (m in 0 until pairs) for (i in (0 until 12).filter { order[it] == m }) { repeat(2) { see(board { it == i }) }; see(board { false }) }
     }
 
     /** Spillet vender et par om igen: det var ikke et par og foreslås ikke igen. De andre er urørte. */
     @Test fun pairTheGameRejectsIsNotSuggestedAgain() {
         val run = Run()
-        run.see(board { true }); run.see(board { false })
+        run.turnOneAtATime()
         val pair = setOf(3, partners[3])
         val open = List(4) { run.see(board { it in pair }) }.last()
         assertEquals(pair, open.done)
@@ -328,7 +334,7 @@ class PetMemoryTest {
     /** Kortene vendes om ét ad gangen: stadig en afvisning. */
     @Test fun rejectedPairMayCloseOneCardAtATime() {
         val run = Run()
-        run.see(board { true }); run.see(board { false })
+        run.turnOneAtATime()
         val pair = setOf(3, partners[3])
         repeat(4) { run.see(board { it in pair }) }
         run.see(board { it == 3 })
@@ -342,8 +348,88 @@ class PetMemoryTest {
         run.see(board { true }); run.see(board { false })
         val a = setOf(3, partners[3]); val b = (0 until 12).first { it !in a }.let { a + it + partners[it] }
         repeat(4) { run.see(board { it in a }) }; repeat(4) { run.see(board { it in b }) }
-        val s = run.see(board { false })
-        assertEquals(0, s.known); assertEquals(0, s.done.size)
+        val s = List(2) { run.see(board { false }) }.last()
+        assertEquals(0, s.known); assertEquals(0, s.done.size); assertEquals(Phase.WAITING, s.phase)
+    }
+
+    // ------------------------------------------------------------------ fund fra optagelsen 31. december
+
+    /** Midt i en vending ligner alle kort hinanden. Det er ikke bagsiden, og de rigtige bagsider er ikke fundne par. */
+    @Test fun halfTurnedCardsAreNotTheBack() {
+        for (n in 1..2) {
+            val run = Run()
+            run.see(board { true }); val at = run.found!!
+            val thin = PetScanner.read(board(order = List(12) { 0 }) { true }, at)!!.cards
+            repeat(n) { run.memory.onReading(thin) }
+            val s = List(3) { run.see(board { false }) }.last()
+            assertEquals("$n", emptySet<Int>(), s.done); assertEquals(6, s.known); assertEquals(Phase.PLAY, s.phase)
+        }
+    }
+
+    /** Begge kort er vendt: parret tæller med det samme, også når spilleren tager et andet par end det foreslåede. */
+    @Test fun pairCountsAtOnceInAnyOrder() {
+        val run = Run()
+        run.see(board { true }); repeat(2) { run.see(board { false }) }
+        val up = HashSet<Int>()
+        for (m in listOf(4, 1, 5, 0, 2, 3)) {
+            up += (0 until 12).filter { order[it] == m }
+            val s = run.see(board { it in up })
+            assertEquals(up, s.done); assertEquals(if (up.size == 12) Phase.DONE else Phase.PLAY, s.phase)
+        }
+    }
+
+    /** Runden er slut, og pladen tømmes: ingen gamle mærker eller "All pairs found", før de nye kort er set. */
+    @Test fun emptiedBoardWaitsForTheNextRound() {
+        for (pairs in listOf(0, 1, 6)) {
+            val run = Run()
+            run.see(board { true }); repeat(2) { run.see(board { false }) }
+            repeat(3) { run.see(board { order[it] < pairs }) }
+            val all = (0 until 12).toSet()
+            assertEquals("$pairs", Phase.WAITING, List(2) { run.see(board(gone = all) { false }) }.last().phase)
+            for (n in listOf(8, 4, 0)) { val s = run.see(board(gone = (0 until n).toSet()) { false }); assertEquals("$pairs/$n", 0, s.known); assertEquals(Phase.WAITING, s.phase) }
+            assertEquals(6, run.see(board(order = mixed) { true }).known)
+        }
+    }
+
+    @Test fun nothingIsSuggestedAfterAPauseUntilACardFits() {
+        val run = Run()
+        run.see(board { true }); repeat(2) { run.see(board { false }) }
+        run.memory.resumed()
+        val s = List(3) { run.see(board { false }) }.last()
+        assertTrue(s.checking); assertEquals(0, s.known); assertEquals(-1, s.next)
+        // Ét kort kan passe tilfældigt; to forskellige dyr er den samme runde.
+        assertTrue(List(3) { run.see(board { it == 3 }) }.last().checking)
+        val two = (0 until 12).first { order[it] != order[3] }
+        repeat(2) { run.see(board { it == 3 || it == two }) }
+        val back = List(2) { run.see(board { it == two }) }.last()
+        assertEquals(6, back.known); assertEquals(partners[two], back.partner)
+        // En anden runde: glem alt og lær af det, der ligger åbent.
+        run.memory.resumed()
+        val i = (0 until 12).first { mixed[it] != order[it] }
+        val new = List(5) { run.see(board(order = mixed) { it == i }) }.last()
+        assertEquals(0, new.known); assertEquals(false, new.checking)
+        // En hel nedtælling afslutter altid tjekket.
+        run.memory.resumed()
+        assertEquals(6, List(2) { run.see(board(order = mixed) { true }) }.last().known)
+    }
+
+    /** Hurtige tryk efter en pause: begge kort i det samme par ses på én gang. Det er nok, også før andre par er fundet. */
+    @Test fun onePairIsEnoughAfterAPause() {
+        val run = Run()
+        run.see(board { true }); repeat(2) { run.see(board { false }) }
+        run.memory.resumed()
+        repeat(2) { run.see(board { false }) }
+        val s = List(4) { run.see(board { it == 3 || it == partners[3] }) }.last()
+        assertEquals(false, s.checking); assertEquals(6, s.known); assertEquals(setOf(3, partners[3]), s.done)
+    }
+
+    /** Et par fra før pausen siger intet om runden: det lå der også, da vi gik. */
+    @Test fun anOldPairIsNotEnoughAfterAPause() {
+        val run = Run()
+        run.see(board { true }); repeat(2) { run.see(board { false }) }
+        repeat(3) { run.see(board { it == 3 || it == partners[3] }) }
+        run.memory.resumed()
+        assertTrue(List(4) { run.see(board { it == 3 || it == partners[3] }) }.last().checking)
     }
 
     @Test fun pairNumbersStayPut() {

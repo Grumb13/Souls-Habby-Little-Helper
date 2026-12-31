@@ -1,6 +1,8 @@
 package dev.grumb13.soulshelper
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
@@ -44,6 +46,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        Speed.on = packageName.endsWith(".test")
         window.decorView.setBackgroundColor(Ui.BG)
 
         val root = FrameLayout(this)
@@ -402,6 +405,8 @@ class MainActivity : Activity() {
         }
         body.addView(Ui.group(this, *testRows.toTypedArray()))
 
+        if (Speed.on) speedRows()
+
         body.addView(Ui.caption(this, "About"))
         val version = packageManager.getPackageInfo(packageName, 0).versionName
         body.addView(Ui.group(this,
@@ -411,6 +416,29 @@ class MainActivity : Activity() {
     }
 
     private class Check(val name: String, val sub: String, val ok: Boolean, val fixLabel: String?, val fix: (() -> Unit)?)
+
+    /** Kun testversionen: målte tider for hvert værktøj, siden appen startede eller blev nulstillet. */
+    private fun speedRows() {
+        body.addView(Ui.caption(this, "Speed (test version only)"))
+        val rows = Content.tools.mapNotNull { ev ->
+            Speed.lines(ev.tool!!).takeIf { it.isNotEmpty() }?.let { Ui.row(this, ev.name, it.joinToString("\n")) }
+        }
+        val buttons = Ui.horizontal(this)
+        buttons.addView(Ui.button(this, "Copy", "pri", small = true) {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Souls Helper speed", speedReport()))
+            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+        })
+        buttons.addView(Ui.button(this, "Clear", "sec", small = true) { Speed.clear(); render() }, Ui.lp(-2).apply { marginStart = dp(8) })
+        val head = Ui.row(this, "Measured times", if (rows.isEmpty()) "Use a tool or a test above, then come back" else "* is the helper's own code", buttons)
+        body.addView(Ui.group(this, head, *rows.toTypedArray()))
+    }
+
+    private fun speedReport(): String {
+        val b = windowManager.maximumWindowMetrics.bounds
+        val chip = if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else Build.HARDWARE
+        val head = "Souls Helper ${packageManager.getPackageInfo(packageName, 0).versionName}\n${Build.MANUFACTURER} ${Build.MODEL} · $chip · Android ${Build.VERSION.RELEASE} · ${b.width()}x${b.height()}"
+        return head + Content.tools.joinToString("") { ev -> Speed.lines(ev.tool!!).takeIf { it.isNotEmpty() }?.joinToString("\n", "\n\n${ev.name}\n").orEmpty() }
+    }
 
     private fun checkRow(c: Check): View {
         val st = FrameLayout(this).apply {

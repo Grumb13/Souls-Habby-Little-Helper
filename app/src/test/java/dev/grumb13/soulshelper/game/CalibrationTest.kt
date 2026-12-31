@@ -41,7 +41,10 @@ class CalibrationTest {
     }
 
     @Test fun mimic() {
-        val m = sweep(listOf("mimic_items_it.jpg", "mimic_first.png", "mimic_t1.0.png", "mimic_t18.5.png", "mimic_t33.0.png", "mimic_t29.0.png")) { MimicScanner.find(it)?.second }
+        val m = sweep(listOf("mimic_items_it.jpg", "mimic_first.png", "mimic_t1.0.png", "mimic_t18.5.png", "mimic_t33.0.png", "mimic_t29.0.png")) { px ->
+            // Tælleren må godt være ulæselig på et zoomet billede, men aldrig forkert.
+            MimicScanner.find(px)?.second?.let { r -> assertTrue("$r", r.counted == null || r.counted == Mimic.bombsLeft(r.open)); r.copy(counted = null) }
+        }
         assertTrue("$m", m <= 8)
     }
 

@@ -6,7 +6,11 @@ class Section(val title: String, val body: String)
 class GuideTab(val name: String, val sections: List<Section>, val showShapes: Boolean = false, val preview: ToolId? = null)
 
 /** Værktøjer, der kan køre i boblen. Et event uden værktøj har kun en guide. */
-enum class ToolId { LUCKY, PETS, BINGO, MIMIC, SWEET, HERO, COLLAGE }
+/** [whenToStart] står under navnet i hjulet: hvornår værktøjet skal startes. Højst ca. 26 tegn. */
+enum class ToolId(val whenToStart: String) {
+    LUCKY("Start any time"), PETS("Start before the countdown"), BINGO("Open the board first"),
+    MIMIC("Press Capture Start first"), SWEET("Start before you draw"), HERO("Start before the round"), COLLAGE("Tap to start")
+}
 
 class Event(
     val id: String,
@@ -51,7 +55,7 @@ object Content {
             )),
             GuideTab("Shapes", emptyList(), showShapes = true),
             GuideTab("Tips", listOf(
-                Section("Stop at the chest", "When the round chest lights up, the round is cleared. Tap Next Round and save your tickets for the next board."),
+                Section("Stop at the chest", "When the round chest lights up, the round is cleared. Next Round saves your tickets for the next board. Stay only if one more line is worth the tickets."),
                 Section("Think ahead", "The most new tiles right now is not always the best move. Pick the spot that leaves a board the next blocks can finish."),
                 Section("Keep Hold filled", "Fill an empty Hold right away, so you always have two blocks to choose from. Swap when the held block fits better."),
                 Section("Mind the corners", "Parts hanging off the board are wasted. The 2×2 and the 3-line reach every corner without waste, the L all but the bottom-right, the T only the top two. Keep the Cross for the middle."),

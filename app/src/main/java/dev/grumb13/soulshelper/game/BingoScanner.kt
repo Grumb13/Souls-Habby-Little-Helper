@@ -29,36 +29,73 @@ object BingoScanner {
         val s = SmallImage(px, WIDTH)
         val (g, f) = locate(s)
         if (f < MIN_FIT) return null
-        val open = tiles(s, g) ?: return null
-        return Found(up(g, s.factor), f) to open
+        tiles(s, g)?.let { return Found(up(g, s.factor), f) to it }
+        val (n, open) = nearby(s, g, f) ?: return null
+        return Found(up(n, s.factor), fit(s, n)) to open
+    }
+
+    /**
+     * Er mange felter åbne, kan et net, der er lidt for stort, passe lige så godt som det rigtige, men så måles
+     * kanterne ved siden af felterne. Derfor prøves nettene omkring det fundne. De, der kan læses, skal være enige
+     * om pladen; ellers er der intet svar. Det net, hvor de lukkede felter ligner hinanden mest, vælges.
+     */
+    private fun nearby(s: SmallImage, c: BingoGrid, best: Float): Pair<BingoGrid, Int>? {
+        val step = min(s.w.toFloat(), s.h * 9f / 16f) / 540f
+        val least = maxOf(MIN_FIT, best - NEAR_FIT)
+        var at: BingoGrid? = null; var open = 0; var spread = Int.MAX_VALUE
+        for (dk in -6..6) for (dy in -4..4) for (dx in -2..2) {
+            val g = BingoGrid(c.cx + dx * step, c.cy + dy * step, c.scale * (1 + dk * 0.01f))
+            val rgb = edges(s, g)
+            val o = tiles(rgb) ?: continue
+            if (fit(s, g) < least) continue
+            if (at != null && o != open) return null
+            val d = spread(rgb, o)
+            if (d < spread) { at = g; spread = d }
+            open = o
+        }
+        return at?.let { it to open }
     }
 
     /** De åbne felter på en kendt plads, eller null når pladen ikke ses klart dér. */
     fun read(px: Pixels, at: Found): Int? {
         val s = SmallImage(px, WIDTH)
         val g = BingoGrid(at.grid.cx / s.factor, at.grid.cy / s.factor, at.grid.scale / s.factor)
-        return if (fit(s, g) < MIN_FIT) null else tiles(s, g)
+        val f = fit(s, g)
+        if (f >= MIN_FIT) tiles(s, g)?.let { return it }
+        // Ligger pladen lidt ved siden af, passer nettet næsten. Nabo-nettene skal selv klare MIN_FIT.
+        return if (f < NEARLY_FIT) null else nearby(s, g, f)?.second
     }
 
     /** Til tests. */
     fun bestFit(px: Pixels): Float = locate(SmallImage(px, WIDTH)).second
 
-    private fun tiles(s: SmallImage, g: BingoGrid): Int? {
-        // Farven langs feltets kant, uden for genstanden og antallet.
-        val rgb = Array(Bingo.CELLS) { i ->
+    private fun tiles(s: SmallImage, g: BingoGrid): Int? = tiles(edges(s, g))
+
+    /** Farven langs hvert felts kant, uden for genstanden og antallet. */
+    private fun edges(s: SmallImage, g: BingoGrid): Array<IntArray> =
+        Array(Bingo.CELLS) { i ->
             val x = g.x(i); val y = g.y(i); val k = g.scale
             IntArray(3) { ch ->
                 (s.mean(ch, x - 20 * k, y - 28 * k, x + 20 * k, y - 24 * k) + s.mean(ch, x - 28 * k, y - 20 * k, x - 23 * k, y + 10 * k) +
                     s.mean(ch, x + 23 * k, y - 20 * k, x + 28 * k, y + 6 * k)) / 3
             }
         }
+
+    /** Den største farveforskel mellem et lukket felt og det midterste af dem. */
+    private fun spread(rgb: Array<IntArray>, open: Int): Int {
+        val closed = rgb.indices.filter { open shr it and 1 == 0 }
+        if (closed.isEmpty()) return 0
+        val mid = IntArray(3) { ch -> closed.map { rgb[it][ch] }.sorted()[closed.size / 2] }
+        return closed.maxOf { i -> (0 until 3).sumOf { abs(rgb[i][it] - mid[it]) } }
+    }
+
+    private fun tiles(rgb: Array<IntArray>): Int? {
         val light = IntArray(Bingo.CELLS) { (rgb[it][0] * 30 + rgb[it][1] * 59 + rgb[it][2] * 11) / 100 }
         if (light.any { it in (OPEN_MAX + 1) until CLOSED_MIN }) return null
         val closed = light.indices.filter { light[it] >= CLOSED_MIN }
         if (closed.size < Bingo.CELLS - Bingo.OPENED) return null
-        val mid = IntArray(3) { ch -> closed.map { rgb[it][ch] }.sorted()[closed.size / 2] }
-        if (closed.any { i -> (0 until 3).sumOf { abs(rgb[i][it] - mid[it]) } > 3 * ALIKE }) return null
-        return light.indices.sumOf { if (light[it] <= OPEN_MAX) 1 shl it else 0 }
+        val open = light.indices.sumOf { if (light[it] <= OPEN_MAX) 1 shl it else 0 }
+        return if (spread(rgb, open) > 3 * ALIKE) null else open
     }
 
     /** Gennemsnitlig farveforskel mellem felternes kanter og mellemrummet omkring dem. */
@@ -101,6 +138,10 @@ object BingoScanner {
     private const val EDGE_CAP = 40
     /** De rigtige plader giver 33–39; andre skærme højst 26. */
     private const val MIN_FIT = 29f
+    /** Så meget dårligere end det bedste net må et nabo-net passe. */
+    private const val NEAR_FIT = 3f
+    /** Passer den kendte plads dårligere end dette, er pladen der ikke (andre skærme giver højst 26). */
+    private const val NEARLY_FIT = 20f
     private const val OPEN_MAX = 95
     private const val CLOSED_MIN = 120
     private const val ALIKE = 9

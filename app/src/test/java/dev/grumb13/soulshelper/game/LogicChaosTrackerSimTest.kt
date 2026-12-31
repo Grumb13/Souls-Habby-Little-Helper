@@ -211,6 +211,7 @@ class LogicChaosTrackerSimTest {
         sharedSwapProb: Double = 0.25,
         dropFrameProb: Double = 0.0,
         noiseAmp: Float = 0.015f,
+        swaps: Int = 0,
     ): HeroSimStats {
         val rng = Random(seed)
         val sz = cols * rows
@@ -228,7 +229,7 @@ class LogicChaosTrackerSimTest {
             var now = 1000L
             tracker.startSynthetic(cols, rows, hero, backLevels, now)
 
-            val nSwaps = 5 + rng.nextInt(5)
+            val nSwaps = if (swaps > 0) swaps else 5 + rng.nextInt(5)
             var lastA = -1; var lastB = -1
 
             // Stille intro på 100 ms
@@ -331,6 +332,11 @@ class LogicChaosTrackerSimTest {
             runHeroSim("3x3 | 30fps | hurtige 210ms", 3, 3, 30, n, 804L, swapMs = 210, gapMs = 80),
             runHeroSim("3x3 | 30fps | dropped 15%", 3, 3, 30, n, 805L, dropFrameProb = 0.15),
             runHeroSim("3x3 | 15fps | stress (lav fps)", 3, 3, 15, n, 806L),
+            // Med spillets eget antal bytter kan sporeren selv se, om et er gået tabt.
+            runHeroSim("1x3 | 30fps | tab 15%", 3, 1, 30, n, 808L, dropFrameProb = 0.15, swaps = 9),
+            runHeroSim("2x3 | 30fps | tab 15%", 3, 2, 30, n, 809L, dropFrameProb = 0.15, swaps = 15),
+            runHeroSim("2x3 | 30fps | tab 40%", 3, 2, 30, n, 810L, swapMs = 180, gapMs = 60, dropFrameProb = 0.40, swaps = 15),
+            runHeroSim("2x2 | 15fps", 2, 2, 15, n, 811L, swaps = 12),
         )
 
         println("=== SCORECARD: FIND A HERO (CHAOS) ===")
@@ -356,9 +362,8 @@ class LogicChaosTrackerSimTest {
             assertEquals("HeroTracker rapporterede FORKERT plads med sure=true i ${s.label}!", 0, s.sureAndWrong)
             assertTrue("HeroTracker præcision for lav i ${s.label}: ${s.sureAndRight}/${s.rounds}", s.sureAndRight * 100 >= s.rounds * 95)
         }
-        // Selv under dropped frames / 15fps må sure&FORKERT være næsten 0 (den skal hellere sætte sure=false!)
-        val dropped = configs[4]
-        assertTrue("For mange falske sure=true ved dropped frames (${dropped.sureAndWrong}/${dropped.rounds})", dropped.sureAndWrong <= dropped.rounds / 50)
+        // Selv under dropped frames / 15fps må sure&FORKERT være 0 (den skal hellere sætte sure=false!)
+        for (d in configs.drop(4)) assertEquals("Falsk sure=true ved tabte billeder i ${d.label}", 0, d.sureAndWrong)
         // Også under 0ms pause og høj støj må den ikke lyve med sure=true!
         assertTrue("For mange falske sure=true ved 0ms pause delt (${zeroGap.sureAndWrong}/${zeroGap.rounds})", zeroGap.sureAndWrong <= zeroGap.rounds / 25)
         assertTrue("For mange falske sure=true ved høj støj (${highNoise.sureAndWrong}/${highNoise.rounds})", highNoise.sureAndWrong <= highNoise.rounds / 25)

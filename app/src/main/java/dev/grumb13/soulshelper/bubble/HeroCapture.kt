@@ -24,6 +24,8 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.WindowManager
 import dev.grumb13.soulshelper.R
+import dev.grumb13.soulshelper.Speed
+import dev.grumb13.soulshelper.ToolId
 import dev.grumb13.soulshelper.game.HeroTable
 import dev.grumb13.soulshelper.game.HeroTracker
 import dev.grumb13.soulshelper.game.Pixels
@@ -165,12 +167,20 @@ class HeroCapture : Service() {
                 val im = try { r.acquireNextImage() } catch (e: IllegalStateException) { return } ?: return
                 val ts = im.timestamp / 1_000_000
                 val want = tracker.wantsFrame(ts)
+                val shuffle = tracker.state.phase == HeroTracker.Phase.SHUFFLE
+                val shown = im.timestamp; val t0 = System.nanoTime()
                 try {
                     if (!want) continue
                     copy(im)
+                    // Står kortene stille, kommer der ingen billeder; de pauser er ikke forsinkelser.
+                    if (shuffle && ts - frameAt < STILL_MS) Speed.add(ToolId.HERO, Speed.Part.GAP, (ts - frameAt) * 1_000_000)
                     frameAt = ts; seenAt = SystemClock.uptimeMillis()
                 } finally { im.close() }
-                report(tracker.onFrame(px, frameAt))
+                val st = tracker.onFrame(px, frameAt)
+                val t1 = System.nanoTime()
+                Speed.add(ToolId.HERO, Speed.Part.FRAME, t1 - t0)
+                if (shuffle) Speed.add(ToolId.HERO, Speed.Part.LATE, t1 - shown)
+                report(st)
             }
         }
 
@@ -203,6 +213,7 @@ class HeroCapture : Service() {
         private const val TAG = "SoulsHelper"
         const val WIDTH = 360
         private const val QUIET_MS = 200L
+        private const val STILL_MS = 200L
 
         @Volatile var running = false; private set
         @Volatile private var listener: ((HeroTracker.State, HeroTable?, Int, Long) -> Unit)? = null

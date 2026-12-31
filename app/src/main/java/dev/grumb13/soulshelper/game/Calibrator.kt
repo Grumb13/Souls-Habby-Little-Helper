@@ -67,22 +67,30 @@ object Calibrator {
         val gapTol = maxOf(2, Math.round(effW / 270f))
         val colRuns = IntArray(w) { x -> longestRun(h, gapTol) { y -> isGap(px[x, y]) } }
         val rowRuns = IntArray(h) { y -> longestRun(w, gapTol) { x -> isGap(px[x, y]) } }
-        val xs = bestFour(centers(colRuns, minLen, gapTol), effW) ?: return null
-        val ys = bestFour(centers(rowRuns, minLen, gapTol), effW) ?: return null
-        val px1 = (xs.last() - xs.first()) / 3f
-        val py1 = (ys.last() - ys.first()) / 3f
-        if (abs(px1 - py1) > px1 * 0.04f) return null
-        val pitch = (px1 + py1) / 2f
-        val grid = BoardGrid(xs.first() - pitch / 2f, ys.first() - pitch / 2f, pitch)
-        // Felternes midte må næsten aldrig være fuge-farve (tillad op til 3 brune/gyldne præmie-midterpixels midt i runden).
+        val xs = lattices(lines(colRuns, minLen, gapTol), effW)
+        val ys = lattices(lines(rowRuns, minLen, gapTol), effW)
+        var best: BoardGrid? = null
+        var bestScore = 0f
+        for (a in xs) for (b in ys) {
+            if (abs(a.pitch - b.pitch) > a.pitch * 0.04f) continue
+            val pitch = (a.pitch + b.pitch) / 2f
+            val g = BoardGrid(a.first - pitch / 2f, b.first - pitch / 2f, pitch)
+            val s = score(px, g)
+            if (s > bestScore && centersFree(px, g)) { bestScore = s; best = g }
+        }
+        return best?.takeIf { sits(px, it) }
+    }
+
+    /** Felternes midte må næsten aldrig være fuge-farve (tillad op til 3 brune/gyldne præmie-midterpixels midt i runden). */
+    private fun centersFree(px: Pixels, grid: BoardGrid): Boolean {
         var gapCenters = 0
         for (r in 0 until Board.N) for (c in 0 until Board.N) {
             val x = grid.cx(c).roundToInt()
             val y = grid.cy(r).roundToInt()
-            if (x !in 0 until w || y !in 0 until h) return null
-            if (isGap(px[x, y]) && ++gapCenters > 3) return null
+            if (x !in 0 until px.width || y !in 0 until px.height) return false
+            if (isGap(px[x, y]) && ++gapCenters > 3) return false
         }
-        return grid
+        return true
     }
 
     /**
@@ -94,7 +102,33 @@ object Calibrator {
      * en forhåndsvisning (et kryds/2×2 lidt større end et felt dræber 4-6 stykker) går igennem,
      * et halvt dækket bræt (ca. 8 frie) og popups (0 frie) ikke.
      */
-    fun verify(px: Pixels, g: BoardGrid): Boolean {
+    fun verify(px: Pixels, g: BoardGrid): Boolean = mostlyFree(px, g) && coveredPieces(px, g) < Board.N - 1
+
+    /**
+     * Ligger noget hen over en hel række eller kolonne (fx spillets besked "You can proceed to the next round")? Svaret er det
+     * største antal fugestykker, der mangler mellem felterne i samme række eller kolonne. Målt: højst 3 under forhåndsvisning og
+     * animationer, 4 når rækken er dækket.
+     */
+    internal fun coveredPieces(px: Pixels, g: BoardGrid): Int {
+        var worst = 0
+        for (side in 0..1) for (line in 0 until Board.N) {
+            var gone = 0
+            for (k in 1 until Board.N) {
+                val gap = (k - 0.5f) * g.pitch
+                var hit = 0
+                for (i in 0 until PIECE_POINTS) {
+                    val along = (line - 0.3f + 0.6f * i / (PIECE_POINTS - 1)) * g.pitch
+                    val x = (g.x0 + if (side == 0) gap else along).roundToInt(); val y = (g.y0 + if (side == 0) along else gap).roundToInt()
+                    if ((-1..1).any { d -> val xx = if (side == 0) x + d else x; val yy = if (side == 0) y else y + d; xx in 0 until px.width && yy in 0 until px.height && isGap(px[xx, yy]) }) hit++
+                }
+                if (hit * 2 < PIECE_POINTS) gone++
+            }
+            worst = maxOf(worst, gone)
+        }
+        return worst
+    }
+
+    private fun mostlyFree(px: Pixels, g: BoardGrid): Boolean {
         val hit = IntArray(SEGMENTS); val total = IntArray(SEGMENTS)
         val step = (g.pitch / 6f).coerceAtLeast(1f)
         val len = g.bottom - g.top
@@ -122,13 +156,52 @@ object Calibrator {
      * Strengere end [verify]: brættets fire yderkanter skal også ses. Et gitter præcis ét felt forskudt rammer stadig
      * nok fuger til [verify], så det her kræves, før en kalibrering gemmes eller genbruges.
      */
-    fun sits(px: Pixels, g: BoardGrid): Boolean = verify(px, g) && listOf(0, Board.N).all { k ->
-        val gx = (g.x0 + (k - 0.5f) * g.pitch).toInt()
-        val gy = (g.y0 + (k - 0.5f) * g.pitch).toInt()
-        fun seen(gap: (Float) -> Boolean) = (0 until EDGE_POINTS).count { gap((it + 0.5f) / EDGE_POINTS) } >= EDGE_POINTS * EDGE_SEEN
+    fun sits(px: Pixels, g: BoardGrid): Boolean = verify(px, g) && !goesOn(px, g) && listOf(0, Board.N).all { k ->
+        // Kanten er kun få pixels bred og regnes ud fra de indre fuger, så den må ligge en anelse ved siden af.
+        val slack = maxOf(1, (g.pitch * 0.03f).roundToInt())
+        val gx = (g.x0 + (k - 0.5f) * g.pitch).roundToInt()
+        val gy = (g.y0 + (k - 0.5f) * g.pitch).roundToInt()
         fun at(x: Int, y: Int) = x in 0 until px.width && y in 0 until px.height && isGap(px[x, y])
-        seen { at(gx, (g.top + (g.bottom - g.top) * it).toInt()) } && seen { at((g.left + (g.right - g.left) * it).toInt(), gy) }
+        fun seen(gap: (Float, Int) -> Boolean) = intArrayOf(-slack, 0, slack).any { d ->
+            (0 until EDGE_POINTS).count { gap((it + 0.5f) / EDGE_POINTS, d) } >= EDGE_POINTS * EDGE_SEEN
+        }
+        seen { u, d -> at(gx + d, (g.top + (g.bottom - g.top) * u).toInt()) } && seen { u, d -> at((g.left + (g.right - g.left) * u).toInt(), gy + d) }
     }
+
+    /**
+     * Løber fugerne videre lige uden for kanten? Så er det et udsnit af et større bræt (Sweet Gift er 6×6 i næsten
+     * samme farve). Lucky Puzzle har altid et stykke fri baggrund uden for rammen. Er begge sider af fugen i samme
+     * farve, er det en ensfarvet baggrund og ikke en fuge. Målt på optagelserne: Lucky Puzzle 0 af 4, Sweet Gift mindst 2.
+     */
+    private fun goesOn(px: Pixels, g: BoardGrid): Boolean {
+        fun gap(x: Float, y: Float) = x >= 0 && y >= 0 && x < px.width && y < px.height && isGap(px[x.toInt(), y.toInt()])
+        val aside = g.pitch * 0.25f
+        fun runsOn(line: Float, out: (Int) -> Float, down: Boolean): Boolean {
+            var seen = 0; var narrow = 0
+            for (i in 0 until NEXT_POINTS) {
+                fun at(d: Float) = if (down) gap(line + d, out(i)) else gap(out(i), line + d)
+                if (!at(0f)) continue
+                seen++
+                if (!at(-aside) || !at(aside)) narrow++
+            }
+            return seen >= 3 && narrow >= 2
+        }
+        for (side in intArrayOf(-1, 1)) {
+            var down = 0; var across = 0
+            // Fra 0,15 til 0,35 felt uden for kanten.
+            val from = (Board.N - 1) / 2f + side * (Board.N / 2f + 0.15f)
+            for (k in 1 until Board.N) {
+                val line = (k - 0.5f) * g.pitch
+                if (runsOn((g.x0 + line).roundToInt().toFloat(), { g.y0 + (from + side * 0.05f * it) * g.pitch }, true)) down++
+                if (runsOn((g.y0 + line).roundToInt().toFloat(), { g.x0 + (from + side * 0.05f * it) * g.pitch }, false)) across++
+            }
+            if (maxOf(down, across) >= 2) return true
+        }
+        return false
+    }
+
+    private const val NEXT_POINTS = 5
+    private const val PIECE_POINTS = 13
 
     /** En fuge skal være en ubrudt streg så lang (andel af billedbredden). 0,40 fandt brættet på 50 af 141
      *  billeder fra en rigtig optagelse (glimmer og komprimering bryder fugerne), 0,20 på 102, uden fejlfund. */
@@ -151,40 +224,78 @@ object Calibrator {
         return best
     }
 
-    /** Midten af hver gruppe af nabo-linjer, der er lange nok. */
-    private fun centers(runs: IntArray, minLen: Int, mergeDist: Int): List<Float> {
-        val out = ArrayList<Float>()
+    /** Hvor stor en del af alle 12 linjer (8 fuger og 4 kanter) der ses. Et gitter ét felt forskudt mister en kant og enden af fugerne på tværs. */
+    private fun score(px: Pixels, g: BoardGrid): Float {
+        var hits = 0
+        for (k in 0..Board.N) {
+            val gx = (g.x0 + (k - 0.5f) * g.pitch).roundToInt()
+            val gy = (g.y0 + (k - 0.5f) * g.pitch).roundToInt()
+            for (i in 0 until EDGE_POINTS) {
+                val x = (g.left + (g.right - g.left) * (i + 0.5f) / EDGE_POINTS).toInt()
+                val y = (g.top + (g.bottom - g.top) * (i + 0.5f) / EDGE_POINTS).toInt()
+                if (gx in 0 until px.width && y in 0 until px.height && isGap(px[gx, y])) hits++
+                if (x in 0 until px.width && gy in 0 until px.height && isGap(px[x, gy])) hits++
+            }
+        }
+        return hits / (2f * (Board.N + 1) * EDGE_POINTS)
+    }
+
+    /** En gruppe af nabo-linjer, der er lange nok. En fuge er smal; et panel i samme farve er bredt. */
+    private class Line(val from: Int, val to: Int) {
+        val mid get() = (from + to) / 2f
+        fun near(at: Float, slack: Float) = at >= from - slack && at <= to + slack
+    }
+
+    private fun lines(runs: IntArray, minLen: Int, mergeDist: Int): List<Line> {
+        val out = ArrayList<Line>()
         var start = -1
         var last = -1
         for (i in runs.indices) {
             if (runs[i] < minLen) continue
             if (start >= 0 && i - last <= mergeDist) last = i else {
-                if (start >= 0) out.add((start + last) / 2f)
+                if (start >= 0) out.add(Line(start, last))
                 start = i; last = i
             }
         }
-        if (start >= 0) out.add((start + last) / 2f)
+        if (start >= 0) out.add(Line(start, last))
         return out
     }
 
+    /** Hvor de fire indre fuger kan ligge på den ene led: den første fuge og afstanden. */
+    private data class Lattice(val first: Float, val pitch: Float)
+
     /**
-     * De 4 indre fuger: 4 på hinanden følgende linjer med (næsten) samme afstand, OG en kant (brættets
-     * ramme) cirka én afstand før og efter. Rammen har samme farve, så uden det krav kan valget
-     * forskydes én række.
+     * Alle steder, hvor mindst tre af de fire indre fuger og begge kanter passer med samme afstand. Andre linjer
+     * må gerne ligge imellem: paneler under brættet giver lodrette streger i samme farve (SOULS51: kun 6 af 417
+     * billeder blev fundet, da de fire skulle følge lige efter hinanden).
      */
-    private fun bestFour(lines: List<Float>, width: Int): List<Float>? {
-        var best: List<Float>? = null
-        var bestDev = Float.MAX_VALUE
-        for (i in 1..lines.size - 5) {
-            val q = lines.subList(i, i + 4)
-            val d = (q[3] - q[0]) / 3f
-            if (d < width * 0.07f || d > width * 0.15f) continue
-            val before = q[0] - lines[i - 1]
-            val after = lines[i + 4] - q[3]
-            if (before !in d * 0.85f..d * 1.2f || after !in d * 0.85f..d * 1.2f) continue
-            val dev = (0 until 3).maxOf { abs(q[it + 1] - q[it] - d) } / d
-            if (dev < bestDev) { bestDev = dev; best = q }
+    private fun lattices(all: List<Line>, width: Int): List<Lattice> {
+        val thin = all.filter { it.to - it.from < width * THIN }
+        val out = LinkedHashMap<Pair<Int, Int>, Lattice>()
+        for (i in thin.indices) for (j in i + 1 until thin.size) for (m in 1..3) {
+            val d = (thin[j].mid - thin[i].mid) / m
+            if (d < width * 0.07f || d > width * MAX_PITCH) continue
+            for (s in 0..3 - m) {
+                val first = thin[i].mid - s * d
+                if ((0..3).count { k -> all.any { it.near(first + k * d, d * 0.03f) } } < 3) continue
+                if (!all.any { it.near(first - d, d * 0.2f) } || !all.any { it.near(first + 4 * d, d * 0.2f) }) continue
+                // Ret ind efter alle de smalle fuger, der passer.
+                var n = 0; var sk = 0f; var sm = 0f; var skk = 0f; var skm = 0f
+                for (k in 0..3) {
+                    val at = thin.map { it.mid }.minBy { abs(it - first - k * d) }
+                    if (abs(at - first - k * d) > d * 0.03f) continue
+                    n++; sk += k; sm += at - first; skk += k * k; skm += k * (at - first)
+                }
+                val pitch = (n * skm - sk * sm) / (n * skk - sk * sk)
+                val fit = Lattice(first + (sm - pitch * sk) / n, pitch)
+                out.putIfAbsent(fit.first.roundToInt() to (fit.pitch * 2).roundToInt(), fit)
+            }
         }
-        return if (bestDev <= 0.03f) best else null
+        return out.values.toList()
     }
+
+    /** En fuge er omkring 0,4 % af billedbredden. */
+    private const val THIN = 0.02f
+    /** Lucky Puzzle: 0,102 af billedbredden. Magic Bingo ligner, men har 0,130. */
+    private const val MAX_PITCH = 0.118f
 }
