@@ -21,12 +21,16 @@ import android.widget.SeekBar
 import android.widget.TextView
 import dev.grumb13.soulshelper.Content
 import dev.grumb13.soulshelper.Prefs
+import dev.grumb13.soulshelper.PracticePanel
+import dev.grumb13.soulshelper.ToolId
 import dev.grumb13.soulshelper.R
 import dev.grumb13.soulshelper.Ui
 import dev.grumb13.soulshelper.Ui.dp
+import dev.grumb13.soulshelper.collage.CollageError
 import dev.grumb13.soulshelper.collage.CollageLayout
 import dev.grumb13.soulshelper.collage.CollageState
 import dev.grumb13.soulshelper.collage.CollageStore
+import dev.grumb13.soulshelper.collage.SessionGuard
 import dev.grumb13.soulshelper.collage.Slot
 import java.util.concurrent.Executors
 
@@ -35,18 +39,25 @@ import java.util.concurrent.Executors
  * i spillet. Vinduer, optagelse og værktøjets start og stop ligger i [HelperService]; alt her kører på main,
  * undtagen filerne ([io]).
  */
-class CollageTool(private val svc: HelperService) {
+class CollageTool(private val svc: HelperService, private val practice: Boolean = false) {
     private enum class Page { START, SETUP, PICTURES, PICTURE, COLLAGE }
 
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
-    private val store by lazy { CollageStore(svc) }
-    private val prefs by lazy { Prefs(svc) }
+    private val store by lazy { CollageStore(svc, practice) }
+    private val prefs by lazy { Prefs(svc, practice) }
     private val state by lazy { CollageState.decode(prefs.collageState) { store.exists(it) }.also { clean(it) } }
-    private val thumbs = HashMap<Long, Bitmap>()
+    private val thumbs = LinkedHashMap<Long, Bitmap>(16, 0.75f, true)
     private val loading = HashSet<Long>()
+    private val sessions = SessionGuard()             // et sent svar fra et gammelt forløb rører ikke det nye
+    private val slotImages = HashMap<Slot, ImageView>() // billedfelterne på billedsiden, så en færdig miniature ikke tegner hele arket om
+    private var pictureView: ImageView? = null
+    private var pictureSlot: Slot? = null
+    private var preview: CollagePreview? = null
+    private var confirmStartOver = false
 
     private var bar: LinearLayout? = null
+    private var picturesButton: View? = null         // hertil flyver et nyt billede
     private lateinit var barLp: WindowManager.LayoutParams
     private var fly: View? = null
     private var host: FrameLayout? = null            // arkets ramme; svævende billeder under et træk ligger også her
@@ -73,12 +84,21 @@ class CollageTool(private val svc: HelperService) {
             setPadding(dp(10), dp(10), dp(10), dp(10)); visibility = View.GONE
         }
         barLp = svc.overlayLp(-1, -2, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
-        svc.wm.addView(bar, barLp)
+        if (!svc.put(bar!!, barLp)) bar = null
     }
 
-    fun detach() { land(); bar?.let { runCatching { svc.wm.removeView(it) } }; bar = null; host = null; sheet = null }
+    fun detach() {
+        sessions.next(); pending = 0; confirmStartOver = false
+        thumbs.clear(); picturesButton = null
+        PracticePanel.forTool(ToolId.COLLAGE)?.visibility = View.VISIBLE; land()
+        bar?.let { runCatching { svc.wm.removeView(it) } }; bar = null; host = null; sheet = null
+        slotImages.clear(); pictureView = null; pictureSlot = null; preview = null
+    }
 
-    fun destroy() = io.shutdown()                    // en collage på vej til Galleri må gøres færdig
+    /** Android mangler hukommelse: de små billeder kan hentes igen. */
+    fun trim() { if (!svc.collageOpen(host)) thumbs.clear() }
+
+    fun destroy() { sessions.next(); io.shutdown() } // en collage på vej til Galleri må gøres færdig
 
     /** Det, der skal skjules på ældre Android, mens skærmbilledet tages. */
     val overlay: View? get() = bar
@@ -88,16 +108,25 @@ class CollageTool(private val svc: HelperService) {
 
     /** Værktøjet kører nu (også igen efter en pause): vis bjælken. */
     fun started() {
-        problem = null
+        problem = null; confirmStartOver = false
         if (shared && taken > 0) { shared = false; open(Page.COLLAGE) } else { shared = false; refresh() }
     }
 
-    fun stopped() { state.cancelRetake(); problem = null; land(); if (!svc.collageOpen(host)) thumbs.clear(); refresh() }
+    fun stopped() {
+        // [saving] bliver stående: filen skrives færdig, og svaret rydder op (se [export]).
+        sessions.next(); pending = 0; confirmStartOver = false
+        state.cancelRetake(); problem = null; land()
+        if (!svc.collageOpen(host)) { thumbs.clear(); slotImages.clear(); pictureView = null; pictureSlot = null; preview = null }
+        refresh(); clean(state)
+    }
 
     /** Bjælken ses kun, når værktøjet kører, og intet ark ligger over spillet. */
     fun refresh() {
         val b = bar ?: return
-        if (!svc.collageBar()) { b.visibility = View.GONE; return }
+        val shown = svc.collageBar() && practice == (svc.sessions.surface == SessionController.Surface.PRACTICE)
+        // Øvelsesvejledningen må ikke ende på holdbillederne. Vis i stedet status i kamerabjælken.
+        PracticePanel.forTool(ToolId.COLLAGE)?.visibility = if (shown) View.GONE else View.VISIBLE
+        if (!shown) { b.visibility = View.GONE; return }
         fillBar(b)
         val i = svc.insets; val room = svc.screenW - i.left - i.right
         barLp.gravity = (if (prefs.collageBarBottom) Gravity.BOTTOM else Gravity.TOP) or Gravity.START
@@ -111,7 +140,7 @@ class CollageTool(private val svc: HelperService) {
     // ------------------------------------------------------------------ bjælken
 
     private fun fillBar(b: LinearLayout) {
-        b.removeAllViews()
+        b.removeAllViews(); picturesButton = null
         val s = state.current; val n = taken
         val (title, sub) = problem ?: when {
             saving -> "Saving your collage" to "This takes a few seconds."
@@ -139,9 +168,27 @@ class CollageTool(private val svc: HelperService) {
             setOnClickListener { snap() }
         }, LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginStart = dp(4) })
         b.addView(top)
+        if (PracticePanel.forTool(ToolId.COLLAGE) != null) {
+            // En kolonne pr. hold. Ingen private skærmbilleder i miniatureoversigten.
+            val strip = Ui.horizontal(svc).apply { gravity = Gravity.CENTER }
+            for (team in 0 until state.teams) {
+                val column = Ui.vertical(svc)
+                for (slot in state.team(team)) {
+                    val filled = state.shot(slot) != null
+                    val tone = if (!filled) Ui.LINE else if (slot.page == 0) Ui.GREEN else Ui.CYAN
+                    column.addView(View(svc).apply {
+                        background = Ui.rounded(svc, tone, 2f, if (slot == s) Ui.ON else 0)
+                        contentDescription = state.name(slot) + if (filled) ", taken" else ", empty"
+                    }, Ui.lp(dp(20), dp(8)).apply { topMargin = dp(2) })
+                }
+                strip.addView(column, Ui.lp(-2).apply { marginEnd = dp(4) })
+            }
+            strip.addView(Ui.text(svc, if (state.gear) "Team · Gear below" else "One slot per team", 11f, Ui.MUTED))
+            b.addView(strip, Ui.lp().apply { topMargin = dp(4) })
+        }
         if (saving) return
         b.addView(buttons(
-            button("Pictures $n") { if (!svc.busy) { state.cancelRetake(); open(Page.PICTURES) } },
+            button("Pictures $n") { if (!svc.busy) { state.cancelRetake(); open(Page.PICTURES) } }.also { picturesButton = it },
             if (state.retaking) button("Cancel retake") { if (!svc.busy) { if (state.cancelRetake()) open(Page.PICTURES) else refresh() } }
             else button("Retake last", on = state.last != null) { if (!svc.busy) state.last?.let { problem = null; state.retake(listOf(it), false); refresh() } },
             button("Done", if (s == null) "pri" else "sec", n > 0) { if (!svc.busy) { state.cancelRetake(); open(Page.COLLAGE) } },
@@ -150,18 +197,29 @@ class CollageTool(private val svc: HelperService) {
 
     private fun snap() {
         if (svc.busy || saving || state.current == null) return
-        land(); problem = null
+        land(); problem = null; confirmStartOver = false
         val id = System.currentTimeMillis(); pending = id
-        svc.takePicture({ trouble("Android refused the picture", "Wait a moment and tap the camera again.") }) { shot, still ->
-            val small = try { store.save(id, shot) } catch (e: Exception) { Log.w(HelperService.TAG, "collage picture", e); null } finally { shot.recycle() }
+        val token = sessions.current
+        svc.takePicture({ if (pending == id) pending = 0; trouble("Android refused the picture", "Wait a moment and tap the camera again.") }) { shot, still ->
+            var small: Bitmap? = null
+            var fail: CollageError? = null
+            try { small = store.save(id, shot) } catch (e: Throwable) {
+                Log.w(HelperService.TAG, "collage picture", e)
+                fail = e as? CollageError
+            } finally { shot.recycle() }
             main.post {
                 if (pending == id) pending = 0       // fra nu af holder [state] på det
-                if (!still()) return@post
-                if (small == null) { trouble("The picture wasn't saved", "Is the phone's storage full?"); return@post }
-                thumbs[id] = small
+                if (!still() || !sessions.isCurrent(token)) { clean(state); return@post }
+                val saved = small
+                if (saved == null) {
+                    val e = fail
+                    trouble(e?.title ?: "The picture wasn't saved", e?.advice ?: "Is the phone's storage full?")
+                    return@post
+                }
+                remember(id, saved)
                 val back = state.take(id)
                 changed()
-                if (back) open(Page.PICTURES) else { refresh(); fly(small) }
+                if (back) open(Page.PICTURES) else { refresh(); fly(saved) }
             }
         }
     }
@@ -170,7 +228,7 @@ class CollageTool(private val svc: HelperService) {
 
     /** Billedet flyver ned i "Pictures", så man ser, at det blev taget. */
     private fun fly(b: Bitmap) {
-        val to = ((bar?.getChildAt(1) as? LinearLayout)?.getChildAt(0) ?: return)
+        val to = picturesButton ?: return
         if (!ValueAnimator.areAnimatorsEnabled()) return
         val v = ImageView(svc).apply { setImageBitmap(b); scaleType = ImageView.ScaleType.FIT_CENTER }
         val box = FrameLayout(svc).apply { addView(v, FrameLayout.LayoutParams(-1, -1)) }
@@ -189,7 +247,7 @@ class CollageTool(private val svc: HelperService) {
 
     // ------------------------------------------------------------------ arkene
 
-    private fun forget() { sel = null; selTeam = null; moving = null; dragging = false }
+    private fun forget() { sel = null; selTeam = null; moving = null; dragging = false; confirmStartOver = false }
 
     private fun open(p: Page) {
         page = p; if (p != Page.PICTURE) forget()
@@ -201,11 +259,12 @@ class CollageTool(private val svc: HelperService) {
         render()
     }
 
-    private fun back() = when (page) { Page.COLLAGE, Page.PICTURE -> open(Page.PICTURES); Page.SETUP -> open(Page.START); else -> svc.closeLayer() }
+    private fun back() = when (page) { Page.COLLAGE, Page.PICTURE -> if (saving) Unit else open(Page.PICTURES); Page.SETUP -> open(Page.START); else -> svc.closeLayer() }
 
     private fun render() {
         val card = sheet ?: return
         if (dragging) return
+        slotImages.clear(); pictureView = null; pictureSlot = null; preview = null
         val y = (card.getChildAt(2) as? ScrollView)?.scrollY ?: 0
         card.removeAllViews()
         val body = Ui.vertical(svc)
@@ -250,8 +309,8 @@ class CollageTool(private val svc: HelperService) {
     }
 
     private fun setup(body: LinearLayout): View {
-        val n = taken; val all = state.slots.size
-        fun set(teams: Int, gear: Boolean) { state.setup(teams, gear); changed(); render() }
+        val n = taken; val all = state.slots.size; val stored = state.stored; val hidden = state.hidden
+        fun set(teams: Int, gear: Boolean) { confirmStartOver = false; state.setup(teams, gear); changed(); render() }
         body.addView(Ui.group(svc,
             Ui.row(svc, "Teams", null, Ui.segmented(svc, (1..CollageState.MAX_TEAMS).map { "$it" }, state.teams - 1) { set(it + 1, state.gear) }.apply {
                 for (i in 0 until childCount) (getChildAt(i) as TextView).minWidth = dp(36)
@@ -261,9 +320,20 @@ class CollageTool(private val svc: HelperService) {
         body.addView(LayoutSketch(svc, state.teams, state.gear, svc.screenH / svc.screenW.toFloat()), Ui.lp(-1, dp(150)).apply { topMargin = dp(12) })
         body.addView(Ui.text(svc, if (state.gear) "Green is the team, blue is its gear" else "This is how your picture will look", 11.5f, Ui.MUTED).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) })
         fun go() { svc.closeLayer(); svc.startCollage() }
-        if (n == 0) return buttons(button("Start · $all picture${if (all > 1) "s" else ""}", "pri") { go() })
-        body.addView(note("You have $n of $all pictures from last time."))
-        return buttons(button("Start over", "danger") { state.clear(); changed(); go() }, button("Continue", "pri") { go() })
+        fun startOver() { confirmStartOver = false; state.clear(); changed(); go() }
+        if (stored == 0) return buttons(button("Start · $all picture${if (all > 1) "s" else ""}", "pri") { go() })
+        if (confirmStartOver) {
+            val pics = if (stored > 1) "pictures" else "picture"
+            val extra = if (hidden > 0) ", including the $hidden hidden" else ""
+            body.addView(note("Delete all $stored $pics$extra? This can't be undone."))
+            return buttons(
+                button("Cancel") { confirmStartOver = false; render() },
+                button(if (hidden > 0) "Delete all & start" else "Delete & start over", "danger") { startOver() })
+        }
+        val msg = if (n == 0) "You have $hidden hidden picture${if (hidden > 1) "s" else ""} from last time."
+        else "You have $n of $all pictures from last time" + (if (hidden > 0) ", plus $hidden hidden." else ".")
+        body.addView(note(msg))
+        return buttons(button("Start over", "danger") { confirmStartOver = true; render() }, button("Continue", "pri") { go() })
     }
 
     // ------------------------------------------------------------------ billedsiden
@@ -301,7 +371,10 @@ class CollageTool(private val svc: HelperService) {
                 background = Ui.rounded(svc, 0x08FFFFFF, 10f); clipToOutline = true
                 foreground = Ui.rounded(svc, 0, 10f, edge, if (edge == 0x14FFFFFF) 1f else 2f)
                 contentDescription = state.name(s) + if (has) "" else ", empty"
-                if (has) addView(ImageView(svc).apply { setImageBitmap(b); scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(-1, -1))
+                if (has) addView(ImageView(svc).apply {
+                    setImageBitmap(b); scaleType = ImageView.ScaleType.CENTER_CROP
+                    slotImages[s] = this
+                }, FrameLayout.LayoutParams(-1, -1))
                 else addView(Ui.vertical(svc).apply {
                     gravity = Gravity.CENTER
                     val c = if (next) Ui.CYAN else Ui.DIM
@@ -364,7 +437,9 @@ class CollageTool(private val svc: HelperService) {
     private fun picture(body: LinearLayout): View {
         val s = sel!!
         val b = thumb(s); val h = roomH() - dp(150)
-        body.addView(ImageView(svc).apply { setImageBitmap(b); adjustViewBounds = true; maxHeight = h; contentDescription = state.name(s) }, Ui.lp(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        val iv = ImageView(svc).apply { setImageBitmap(b); adjustViewBounds = true; maxHeight = h; contentDescription = state.name(s) }
+        pictureView = iv; pictureSlot = s
+        body.addView(iv, Ui.lp(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
         return buttons(button("Retake") { retake(listOf(s)) }, button("Delete", "danger") { state.delete(s); edited() })
     }
 
@@ -383,6 +458,7 @@ class CollageTool(private val svc: HelperService) {
 
     private fun collage(body: LinearLayout): View {
         val view = CollagePreview(svc, state, { prefs.collageStyle() }, minOf(dp(310), roomH() * 2 / 5)) { thumb(it) }
+        preview = view
         body.addView(view, Ui.lp().apply { bottomMargin = dp(10) })
         val rows = arrayListOf<View>(Ui.row(svc, "Crop", if (prefs.collageCrop) "Remembered for next time" else "Off: the full screen is used",
             Ui.Switch(svc, prefs.collageCrop) { prefs.collageCrop = it; cropPage = 0; render() }.apply { contentDescription = "Crop" }))
@@ -411,7 +487,7 @@ class CollageTool(private val svc: HelperService) {
         body.addView(Ui.group(svc, *rows.toTypedArray()))
         problem?.let { (a, b) -> body.addView(note("$a. $b")) }
         if (saving) return buttons(button("Saving…", on = false) {})
-        return buttons(button("Edit") { problem = null; open(Page.PICTURES) }, button("Share") { export(true) }, button("Save to Gallery", "pri") { export(false) })
+        return buttons(button("Edit") { problem = null; open(Page.PICTURES) }, button("Save & share") { export(true) }, button("Save to Gallery", "pri") { export(false) })
     }
 
     /** Ét billede pr. hold er lettere at læse, når der er mange hold. Spillerens eget valg går forud. */
@@ -422,23 +498,38 @@ class CollageTool(private val svc: HelperService) {
         if (saving || taken == 0) return
         val style = prefs.collageStyle(); val split = share && split
         val key = "$split ${state.encode()} ${style.names} ${style.crop.on} ${style.crop.cut.joinToString()}"
-        val copy = CollageState.decode(state.encode()) { true }      // [state] hører til main
+        val was = state.encode(); val copy = CollageState.decode(was) { true }      // [state] hører til main
         val old = exported[key]
+        val token = sessions.current
         saving = true; problem = null; render()
         io.execute {
-            val uris = try { old?.takeIf { l -> l.all { store.published(it) } } ?: store.export(copy, style, split) }
-                catch (e: Throwable) { Log.w(HelperService.TAG, "collage", e); null }
+            var uris: List<Uri>? = null
+            var fail: CollageError? = null
+            try { uris = old?.takeIf { l -> l.all { store.published(it) } } ?: store.export(copy, style, split) }
+            catch (e: Throwable) {
+                Log.w(HelperService.TAG, "collage", e)
+                fail = e as? CollageError
+            }
             main.post {
+                // Er spillet forladt imens, ligger filen alligevel i Galleri: ryd op, men åbn intet.
+                val live = sessions.isCurrent(token)
                 saving = false
-                if (uris == null) {
-                    problem = "The collage wasn't saved" to "Your pictures are kept. Is the phone's storage full?"
+                val result = uris
+                if (result == null) {
+                    val e = fail ?: CollageError(CollageError.Kind.UNKNOWN)
+                    problem = e.title to e.advice
                     if (svc.collageOpen(host)) render() else refresh()
                     return@post
                 }
-                exported[key] = uris
-                if (share) share(uris) else {
-                    state.clear(); changed(); thumbs.clear(); exported.clear()
-                    svc.collageSaved()
+                exported[key] = result
+                // Er der rettet i imens, er det nye ikke gemt endnu og skal blive.
+                val same = state.encode() == was
+                if (!share && same) { state.clear(); changed(); thumbs.clear(); exported.clear() }
+                when {
+                    share && live -> share(result)
+                    !share && (same || live) -> svc.collageSaved(this, practice)
+                    svc.collageOpen(host) -> render()
+                    else -> refresh()
                 }
             }
         }
@@ -465,11 +556,20 @@ class CollageTool(private val svc: HelperService) {
     private fun single() {
         if (svc.busy) return
         svc.closeLayer()
-        svc.takePicture({ svc.screenshotFailed("Screenshot failed", "Android refused the picture") }) { shot, _ ->
-            val uri = try { store.publish(shot, "Screenshot") } catch (e: Exception) { Log.w(HelperService.TAG, "screenshot", e); null } finally { shot.recycle() }
+        svc.takePicture({ svc.screenshotFailed("Screenshot failed", "Android refused the picture") }) { shot, still ->
+            var uri: Uri? = null
+            var fail: CollageError? = null
+            try { uri = store.publish(shot, "Screenshot") } catch (e: Throwable) {
+                Log.w(HelperService.TAG, "screenshot", e)
+                fail = e as? CollageError
+            } finally { shot.recycle() }
             main.post {
-                if (uri == null) svc.screenshotFailed("The screenshot wasn't saved", "Is the phone's storage full?")
-                else svc.screenshotSaved { if (!send(listOf(uri))) svc.screenshotFailed("Nothing to share with", "The screenshot is in your Gallery") }
+                if (!still()) return@post
+                val saved = uri
+                if (saved == null) {
+                    val e = fail
+                    svc.screenshotFailed("The screenshot wasn't saved", e?.hint ?: "Is the phone's storage full?")
+                } else svc.screenshotSaved { if (!send(listOf(saved))) svc.screenshotFailed("Nothing to share with", "The screenshot is in your Gallery") }
             }
         }
     }
@@ -482,18 +582,43 @@ class CollageTool(private val svc: HelperService) {
     private fun clean(st: CollageState) {
         val keep = st.refs() + pending
         thumbs.keys.retainAll(keep)
-        runCatching { io.execute { store.clean(keep) } }
+        val now = System.currentTimeMillis()
+        runCatching { io.execute { store.clean(keep, now) } }
     }
 
-    /** Det lille billede, eller null mens det hentes; så tegnes siden igen, når det er klar. */
+    /** Det lille billede, eller null mens det hentes; så opdateres kun det, der viser billedet. */
     private fun thumb(s: Slot): Bitmap? {
         val id = state.shot(s) ?: return null
         thumbs[id]?.let { return it }
+        val token = sessions.current
         if (loading.add(id)) runCatching { io.execute {
             val b = runCatching { store.thumb(id) }.getOrNull()
-            main.post { loading.remove(id); if (b != null) { thumbs[id] = b; if (svc.collageOpen(host)) render() } }
+            main.post {
+                loading.remove(id)
+                if (b == null) return@post
+                if (id !in state.refs() || (!sessions.isCurrent(token) && !svc.collageOpen(host))) { b.recycle(); return@post }
+                remember(id, b)
+                if (svc.collageOpen(host)) picturesLoaded(id)
+            }
         } }
         return null
+    }
+
+    /** Et nyt miniaturebillede er klar: sæt det direkte i felterne, eller tegn collagen om uden at nulstille zoom. */
+    private fun picturesLoaded(id: Long) {
+        val b = thumbs[id] ?: return
+        if (page == Page.COLLAGE) { preview?.picturesChanged(); return }
+        val slot = state.slots.firstOrNull { state.shot(it) == id } ?: return
+        slotImages[slot]?.setImageBitmap(b)
+        if (pictureSlot == slot) pictureView?.setImageBitmap(b)
+    }
+
+    private fun remember(id: Long, b: Bitmap) {
+        thumbs[id] = b
+        while (thumbs.size > MAX_THUMBS) {
+            val old = thumbs.keys.iterator().next()
+            thumbs.remove(old)
+        }
     }
 
     /** Stor knap på startarket. */
@@ -537,4 +662,6 @@ class CollageTool(private val svc: HelperService) {
     }
 
     private fun dp(v: Int) = svc.dp(v)
+
+    private companion object { const val MAX_THUMBS = 12 }
 }

@@ -25,7 +25,11 @@ package dev.grumb13.soulshelper.game
  * Vigtigt: en læsning, der falder tilbage til det viste bræt, må ikke slette beviset for en
  * anden, ventende nøgle (A/B/A/B må ikke låse loopet fast i A).
  */
-class ScanDecider(private val target: Int) {
+class ScanDecider(private val target: Int, shotGap: Long = 335L) {
+
+    /** Android 11 giver kun ét billede i sekundet, så den samme nøgle ses sjældnere igen. */
+    private val ttl = maxOf(PENDING_TTL_MS, 4 * shotGap)
+
 
     enum class Reason {
         /** Brættet kunne ikke ses (popup, animation, andet app-vindue). */
@@ -44,8 +48,11 @@ class ScanDecider(private val target: Int) {
         data class Hide(val reason: Reason, override val delayMs: Long) : Step
         /** Ryd markeringer og vis "Waiting for the board to settle". */
         data class Settle(override val delayMs: Long) : Step
-        /** Spillets forhåndsvisning er åben: markeringerne bliver stående. [sug] er det viste forslag (afgør teksten). */
-        data class Preview(val sug: Suggestion, override val delayMs: Long) : Step
+        /**
+         * Spillets forhåndsvisning er åben: markeringerne bliver stående. [sug] er det viste forslag (afgør teksten); null, hvis brættet
+         * endnu ikke er læst. [again]: forslaget blev skjult af noget, der lå over brættet, og skal tegnes igen.
+         */
+        data class Preview(val sug: Suggestion?, override val delayMs: Long, val again: Suggestion? = null) : Step
     }
 
     /** Nøglen for det viste forslag (null = intet forslag). */
@@ -60,6 +67,8 @@ class ScanDecider(private val target: Int) {
     var coveredRuns = 0; private set
     /** Intet forslag er på skærmen lige nu. */
     var hidden = false; private set
+    /** Forslaget er skjult, fordi noget lå over brættet, ikke fordi brættet ændrede sig. */
+    private var covered = false
     /** Ubekræftede ændringer i træk (nøgler, der ikke blev bekræftet). */
     var changes = 0; private set
     var lastTouch = NO_TOUCH; private set
@@ -78,7 +87,7 @@ class ScanDecider(private val target: Int) {
 
     fun reset() {
         shownKey = null; shownRes = null; pendingKey = null; pendingAt = 0
-        blockRuns = 0; coveredRuns = 0; coveredSince = 0; hidden = false; changes = 0
+        blockRuns = 0; coveredRuns = 0; coveredSince = 0; hidden = false; covered = false; changes = 0
         lastTouch = NO_TOUCH; lastPreviewAt = NO_TOUCH; previewShown = false
         shownSug = null; waitShown = false; lastKey = null
     }
@@ -110,6 +119,10 @@ class ScanDecider(private val target: Int) {
                 // Kortet skiftes én gang, og kun når forhåndsvisningen ses i dette billede.
                 val s = shownSug
                 if (res.isPreview && s != null && shownKey != null && !hidden && !previewShown) { previewShown = true; return Step.Preview(s, delay) }
+                // En notifikation skjulte forslaget, mens forhåndsvisningen var åben: det er stadig det samme bræt.
+                if (res.isPreview && s != null && shownKey != null && hidden && covered) { hidden = false; previewShown = true; return Step.Preview(s, delay, s) }
+                // Værktøjet er startet midt i en forhåndsvisning: brættet kan først læses bagefter.
+                if (res.isPreview && s == null && shownRes == null && !previewShown) { previewShown = true; return Step.Preview(null, delay) }
                 if (res.isPreview && waitShown) return hide(Reason.STALE, delay)
                 return Step.Keep(delay)
             }
@@ -132,19 +145,19 @@ class ScanDecider(private val target: Int) {
         if (hidden && key == shownKey) {
             // Efter en forhåndsvisning (Cancel) er brættet allerede bekræftet én gang.
             if (sug == Suggestion.Done && !same && !previewShown) return Step.Keep(CONFIRM_MS)
-            if (pendingKey != null && now - pendingAt > PENDING_TTL_MS) { pendingKey = null; changes = 0 }
+            if (pendingKey != null && now - pendingAt > ttl) { pendingKey = null; changes = 0 }
             if (pendingKey != null) {
                 // En anden nøgle venter: vis det kendte bræt igen, men bliv ved at kigge tæt.
-                return show(res, sug, now, CONFIRM_MS)
+                return show(res, sug, CONFIRM_MS)
             }
-            return show(res, sug, now)
+            return show(res, sug)
         }
         val old = shownRes
         val step = if (key != shownKey && old != null) Transition.classify(old, res) else Transition.Kind.OTHER
         if (key == shownKey) {
             // Cancel: samme bræt som før forhåndsvisningen; vis forslaget på kortet igen.
-            if (previewShown) { pendingKey = null; changes = 0; return show(res, sug, now, CONFIRM_MS) }
-            if (pendingKey != null && now - pendingAt > PENDING_TTL_MS) { pendingKey = null; changes = 0 }
+            if (previewShown) { pendingKey = null; changes = 0; return show(res, sug, CONFIRM_MS) }
+            if (pendingKey != null && now - pendingAt > ttl) { pendingKey = null; changes = 0 }
             if (pendingKey == null) changes = 0
             // En anden nøgle venter stadig: bliv ved at kigge tæt, så A/B/A/B ikke låser fast i A.
             if (pendingKey != null || now - lastTouch < TOUCH_WINDOW_MS) return Step.Keep(CONFIRM_MS)
@@ -153,9 +166,9 @@ class ScanDecider(private val target: Int) {
         // Et forventet skridt vises straks — men aldrig Done, og aldrig når blok-boksen er ulæselig.
         if (step != Transition.Kind.OTHER && sug != Suggestion.Done) {
             pendingKey = null; changes = 0
-            return show(res, sug, now, CONFIRM_MS)
+            return show(res, sug, CONFIRM_MS)
         }
-        if (pendingKey != key || now - pendingAt > PENDING_TTL_MS) {
+        if (pendingKey != key || now - pendingAt > ttl) {
             pendingKey = key; pendingAt = now
             if (++changes > MAX_RUNS) {
                 // Læsningen bliver ved med at skifte: ryd det gamle, vis "vent", behold [shownRes]
@@ -169,7 +182,7 @@ class ScanDecider(private val target: Int) {
         // Set to gange, men med noget andet imellem: nok til et forslag, ikke til Done.
         if (sug == Suggestion.Done && !same) { pendingAt = now; return Step.Keep(CONFIRM_MS) }
         pendingKey = null; changes = 0
-        return show(res, sug, now)
+        return show(res, sug)
     }
 
     /**
@@ -182,16 +195,16 @@ class ScanDecider(private val target: Int) {
         val delay = if (now - lastTouch < TOUCH_WINDOW_MS) CONFIRM_MS else PREVIEW_MS
         if (sug == null || (!hidden && !previewShown && shownKey == "$target ${res.key}")) return Step.Keep(delay)
         if (sug == Suggestion.Done && Board.count(res.mask) == Board.CELLS)
-            return if (same) show(res, sug, now) else Step.Keep(CONFIRM_MS)
-        return show(res, Suggestion.NoBlock, now, delay)
+            return if (same) show(res, sug) else Step.Keep(CONFIRM_MS)
+        return show(res, Suggestion.NoBlock, delay)
     }
 
     private fun hide(reason: Reason, delay: Long): Step {
-        hidden = true; waitShown = false; previewShown = false
+        hidden = true; waitShown = false; previewShown = false; covered = reason == Reason.COVERED
         return Step.Hide(reason, delay)
     }
 
-    private fun show(res: Detector.Result, sug: Suggestion, now: Long, delay: Long = idleDelay(sug)): Step {
+    private fun show(res: Detector.Result, sug: Suggestion, delay: Long = idleDelay(sug)): Step {
         hidden = false; previewShown = false; waitShown = false
         shownKey = "$target ${res.key}"; shownRes = res; shownSug = sug
         return Step.Show(res, sug, delay)

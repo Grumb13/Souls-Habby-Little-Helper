@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
+import android.util.Log
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -23,6 +24,11 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import dev.grumb13.soulshelper.Ui.dp
 import dev.grumb13.soulshelper.bubble.HelperService
+import dev.grumb13.soulshelper.bubble.SessionController.Surface
+import dev.grumb13.soulshelper.game.Board
+import dev.grumb13.soulshelper.game.Compare
+import dev.grumb13.soulshelper.game.LuckyTable
+import dev.grumb13.soulshelper.game.Native
 import dev.grumb13.soulshelper.game.Shape
 
 /**
@@ -46,7 +52,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
-        Speed.on = packageName.endsWith(".test")
+        Speed.on = packageName.endsWith(".rust")
         window.decorView.setBackgroundColor(Ui.BG)
 
         val root = FrameLayout(this)
@@ -60,8 +66,8 @@ class MainActivity : Activity() {
 
         val head = Ui.horizontal(this).apply { setPadding(dp(6), 0, dp(12), 0); minimumHeight = dp(56) }
         back = Ui.icon(this, R.drawable.ic_back, Ui.ON, 24).apply {
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            setPadding(dp(12), dp(12), dp(12), dp(12)); contentDescription = "Back"
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             setOnClickListener { goBack() }
         }
         head.addView(back)
@@ -70,9 +76,9 @@ class MainActivity : Activity() {
         title = Ui.text(this, "Souls Helper", 19f, Ui.ON, Ui.HEAVY)
         head.addView(title, Ui.lp(0, -2, 1f).apply { marginStart = dp(10) })
         chip = Ui.text(this, "", 12f, Ui.ON, Ui.BOLD).apply {
-            gravity = Gravity.CENTER_VERTICAL; minHeight = dp(32)
+            gravity = Gravity.CENTER_VERTICAL; minHeight = dp(48)
+            background = tall(Ui.rounded(this@MainActivity, 0x0FFFFFFF, 16f), 8)
             setPadding(dp(12), 0, dp(12), 0)
-            background = Ui.rounded(this@MainActivity, 0x0FFFFFFF, 16f)
             compoundDrawablePadding = dp(7)
             setOnClickListener { tab = TAB_SETTINGS; openEvent = null; render() }
         }
@@ -111,10 +117,13 @@ class MainActivity : Activity() {
         out.putInt("tab", tab); out.putInt("eventTab", eventTab); out.putString(EXTRA_EVENT, openEvent?.id)
     }
 
+    /** Trykfladen er højere end det, man ser: [d] tegnes med [inset] dp luft over og under. */
+    private fun tall(d: android.graphics.drawable.Drawable, inset: Int) = android.graphics.drawable.InsetDrawable(d, 0, dp(inset), 0, dp(inset))
+
     private var intentNavigated = false
     private val reconnectCheck = Runnable {
         if (!isFinishing && !isDestroyed && serviceEnabled() && HelperService.connected) {
-            val at = scroll.scrollY; render(); scroll.post { scroll.scrollTo(0, at) }
+            if (tab == TAB_SETTINGS) refreshSettings() else renderChip()
         }
     }
 
@@ -151,6 +160,13 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ rendering
 
+    private fun refreshSettings() {
+        if (tab != TAB_SETTINGS || openEvent != null) return
+        val y = scroll.scrollY
+        render()
+        scroll.post { if (tab == TAB_SETTINGS && openEvent == null) scroll.scrollTo(0, y) }
+    }
+
     private fun render() {
         body.removeAllViews()
         val ev = openEvent
@@ -169,6 +185,7 @@ class MainActivity : Activity() {
     }
 
     /** Android 11–12 (før OnBackInvokedCallback): tilbage inde i en guide går til listen. */
+    @android.annotation.SuppressLint("GestureBackNavigation") // API 33+ er dækket af updateBack()
     @Deprecated("Kun til API < 33; nyere bruger updateBack()")
     override fun onBackPressed() {
         if (openEvent != null) goBack() else @Suppress("DEPRECATION") super.onBackPressed()
@@ -194,7 +211,11 @@ class MainActivity : Activity() {
         chip.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null)
     }
 
+    private var navSelection: Int? = null
     private fun renderNav() {
+        val selection = tab.takeIf { openEvent == null }
+        if (nav.childCount > 0 && navSelection == selection) return
+        navSelection = selection
         nav.removeAllViews()
         listOf(Triple(TAB_EVENTS, R.drawable.ic_cal, "Events"), Triple(TAB_TOOLS, R.drawable.ic_grid, "Tools"), Triple(TAB_SETTINGS, R.drawable.ic_gear, "Settings"))
             .forEach { (id, ic, label) ->
@@ -204,7 +225,12 @@ class MainActivity : Activity() {
                     background = if (sel) Ui.gradient(this@MainActivity, 20f) else null
                     addView(Ui.icon(this@MainActivity, ic, if (sel) Color.WHITE else Ui.MUTED, 19))
                     if (sel) addView(Ui.text(this@MainActivity, label, 12.5f, Color.WHITE, Ui.HEAVY), Ui.lp(-2).apply { marginStart = dp(7) })
-                    setOnClickListener { tab = id; openEvent = null; render() }
+                    contentDescription = label
+                    isSelected = sel
+                    setOnClickListener {
+                        if (sel) scroll.smoothScrollTo(0, 0)
+                        else { tab = id; openEvent = null; render() }
+                    }
                 }
                 nav.addView(item, LinearLayout.LayoutParams(-2, dp(44)).apply { marginStart = if (nav.childCount > 0) dp(4) else 0 })
             }
@@ -236,10 +262,13 @@ class MainActivity : Activity() {
             col.addView(Ui.text(this, ev.subtitle, 11.5f, Ui.MUTED).apply { setPadding(0, dp(3), 0, 0) })
             row.addView(col, Ui.lp(0, -2, 1f).apply { marginStart = dp(if (ban != null) 104 else 12) })
             val kind = if (ev.tool != null) "GUIDE + TOOL" else "GUIDE"
-            row.addView(Ui.text(this, kind, 9.5f, if (ev.tool != null) Ui.CYAN else Ui.MUTED, Ui.HEAVY).apply {
+            // Stor skrift: mærket får sin egen linje, så navnet ikke bliver klemt.
+            val big = resources.configuration.fontScale > 1.3f
+            val tag = Ui.text(this, kind, 9.5f, if (ev.tool != null) Ui.CYAN else Ui.MUTED, Ui.HEAVY).apply {
                 letterSpacing = 0.06f; setPadding(dp(8), dp(4), dp(8), dp(4))
                 background = Ui.rounded(this@MainActivity, if (ev.tool != null) 0x2233D3EE else 0x12FFFFFF, 8f)
-            })
+            }
+            if (big) col.addView(tag, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) }) else row.addView(tag)
             row.addView(Ui.icon(this, R.drawable.ic_chev_right, Ui.DIM, 18).apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4) })
             body.addView(row, Ui.lp().apply { bottomMargin = dp(8) })
         }
@@ -268,12 +297,14 @@ class MainActivity : Activity() {
             ev.tabs.forEachIndexed { i, t ->
                 val sel = i == eventTab
                 tabs.addView(Ui.text(this, t.name, 12.5f, if (sel) Color.WHITE else Ui.MUTED, Ui.HEAVY).apply {
-                    gravity = Gravity.CENTER; setPadding(dp(14), 0, dp(14), 0)
-                    background = if (sel) Ui.rounded(this@MainActivity, 0x387B5CFF, 17f, 0x8C8B5CFF.toInt()) else Ui.rounded(this@MainActivity, 0x0DFFFFFF, 17f)
-                    setOnClickListener { eventTab = i; render() }
-                }, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
+                    gravity = Gravity.CENTER; minHeight = dp(48)
+                    background = tall(if (sel) Ui.rounded(this@MainActivity, 0x387B5CFF, 17f, 0x8C8B5CFF.toInt()) else Ui.rounded(this@MainActivity, 0x0DFFFFFF, 17f), 7)
+                    setPadding(dp(14), 0, dp(14), 0)
+                    isSelected = sel
+                    setOnClickListener { if (!sel) { eventTab = i; render() } }
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
             }
-            body.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs) }, Ui.lp().apply { bottomMargin = dp(10) })
+            body.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs) }, Ui.lp().apply { bottomMargin = dp(3) })
         }
 
         val t = ev.tabs[eventTab.coerceIn(0, ev.tabs.size - 1)]
@@ -312,9 +343,9 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ Tools
 
     private fun toolsScreen() {
-        h2("Tools", "The same tools and settings as in the bubble.")
+        h2("Tools", "Tap a tool name to practise or change its settings. Start opens Souls.")
         body.addView(Ui.caption(this, "Tools"))
-        body.addView(Ui.toolList(this, prefs, inApp = true, onExpanded = { scroll.post { reveal(it) } }) { startTool(it) })
+        body.addView(Ui.toolList(this, prefs, inApp = true, onExpanded = { scroll.post { reveal(it) } }, onPractice = ::openTest) { startTool(it) })
 
         // Værktøjerne har deres egen kontakt ovenfor.
         body.addView(Ui.caption(this, "Show in the bubble"))
@@ -360,7 +391,7 @@ class MainActivity : Activity() {
         }, 12f, Ui.MUTED).apply { setPadding(0, dp(3), 0, 0) })
         card.addView(col, Ui.lp(0, -2, 1f).apply { marginStart = dp(12) })
         card.addView(Ui.button(this, if (on) "Stop" else "Start", if (on) "danger" else "pri", small = true) {
-            if (!enabled || dead) openAccessibility() else { prefs.bubbleOn = !on; render() }
+            if (!enabled || dead) openAccessibility() else { prefs.bubbleOn = !on; refreshSettings() }
         })
         body.addView(card)
 
@@ -376,12 +407,16 @@ class MainActivity : Activity() {
         val meter = Ui.horizontal(this).apply { setPadding(dp(6), 0, dp(6), dp(8)) }
         meter.addView(object : View(this) {
             val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            var grad: android.graphics.LinearGradient? = null
+            override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+                grad = android.graphics.LinearGradient(0f, 0f, (w * ok / checks.size.toFloat()).coerceAtLeast(1f), 0f, Ui.GRAD, null, android.graphics.Shader.TileMode.CLAMP)
+            }
             override fun onDraw(c: android.graphics.Canvas) {
                 val h = height.toFloat(); p.shader = null; p.color = 0x12FFFFFF
                 c.drawRoundRect(0f, 0f, width.toFloat(), h, h / 2, h / 2, p)
                 val w = width * ok / checks.size.toFloat()
                 p.color = Color.BLACK   // fuld alfa til gradienten
-                p.shader = android.graphics.LinearGradient(0f, 0f, w.coerceAtLeast(1f), 0f, Ui.GRAD, null, android.graphics.Shader.TileMode.CLAMP)
+                p.shader = grad
                 c.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, p)
             }
         }, Ui.lp(0, dp(6), 1f))
@@ -399,9 +434,9 @@ class MainActivity : Activity() {
         ))
 
         // Indbygget testbænk: én Test-knap for hvert værktøj i appens eget kort- og ikondesign.
-        body.addView(Ui.caption(this, "Test tools"))
+        body.addView(Ui.caption(this, "Practice Mode"))
         val testRows = Content.tools.map { ev ->
-            Ui.eventRow(this, ev, ev.subtitle, Ui.button(this, "Test", "sec", small = true) { openTest(ev.tool!!) })
+            Ui.eventRow(this, ev, ev.subtitle, Ui.button(this, "Practice", "sec", small = true) { openTest(ev.tool!!) })
         }
         body.addView(Ui.group(this, *testRows.toTypedArray()))
 
@@ -428,16 +463,43 @@ class MainActivity : Activity() {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Souls Helper speed", speedReport()))
             Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
         })
-        buttons.addView(Ui.button(this, "Clear", "sec", small = true) { Speed.clear(); render() }, Ui.lp(-2).apply { marginStart = dp(8) })
+        buttons.addView(Ui.button(this, "Clear", "sec", small = true) { Speed.clear(); compared = null; refreshSettings() }, Ui.lp(-2).apply { marginStart = dp(8) })
+        val rust = Ui.horizontal(this)
+        if (Native.loaded) rust.addView(Ui.button(this, "Compare", "pri", small = true) { compareSpeed() })
+        if (Native.loaded) rust.addView(Ui.button(this, if (Native.on) "Use Kotlin" else "Use Rust", "sec", small = true) { Native.on = !Native.on; Speed.clear(); refreshSettings() }, Ui.lp(-2).apply { marginStart = dp(8) })
+        val state = if (!Native.loaded) "Kotlin active · Rust unavailable in this build or on this device" else if (Native.on) "Rust active" else "Kotlin active"
+        val engine = Ui.vertical(this)
+        engine.addView(Ui.row(this, "Kotlin or Rust", state))
+        if (Native.loaded) engine.addView(rust)
+        compared?.let { engine.addView(Ui.text(this, it, 12f, Ui.MUTED).apply { setTextIsSelectable(true) }) }
+        body.addView(Ui.group(this, engine))
         val head = Ui.row(this, "Measured times", if (rows.isEmpty()) "Use a tool or a test above, then come back" else "* is the helper's own code", buttons)
         body.addView(Ui.group(this, head, *rows.toTypedArray()))
+    }
+
+    private var compared: String? = null
+    private var comparing = false
+
+    private fun compareSpeed() {
+        if (comparing) return
+        comparing = true
+        Toast.makeText(this, "Comparing. This takes a few seconds", Toast.LENGTH_LONG).show()
+        val b = windowManager.maximumWindowMetrics.bounds
+        Thread {
+            val text = runCatching { Compare.run(b.width(), b.height(), assets.open(LuckyTable.asset(Board.CELLS)).use { it.readBytes() }).joinToString("\n") }.getOrElse { "Failed: $it" }
+            Log.i("SoulsHelper", "compare\n$text")
+            runOnUiThread {
+                comparing = false
+                if (!isDestroyed && !isFinishing) { compared = text; refreshSettings() }
+            }
+        }.start()
     }
 
     private fun speedReport(): String {
         val b = windowManager.maximumWindowMetrics.bounds
         val chip = if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else Build.HARDWARE
         val head = "Souls Helper ${packageManager.getPackageInfo(packageName, 0).versionName}\n${Build.MANUFACTURER} ${Build.MODEL} · $chip · Android ${Build.VERSION.RELEASE} · ${b.width()}x${b.height()}"
-        return head + Content.tools.joinToString("") { ev -> Speed.lines(ev.tool!!).takeIf { it.isNotEmpty() }?.joinToString("\n", "\n\n${ev.name}\n").orEmpty() }
+        return head + "\nTools use ${if (Native.on) "Rust" else "Kotlin"}" + compared?.let { "\n\n$it" }.orEmpty() + Content.tools.joinToString("") { ev -> Speed.lines(ev.tool!!).takeIf { it.isNotEmpty() }?.joinToString("\n", "\n\n${ev.name}\n").orEmpty() }
     }
 
     private fun checkRow(c: Check): View {
@@ -469,7 +531,7 @@ class MainActivity : Activity() {
             return
         }
         prefs.bubbleOn = true
-        HelperService.requestStart(tool)
+        HelperService.requestStart(tool, Surface.SOULS)
         // Åbn spillet; boblen starter værktøjet, når spillet er fremme.
         startActivity(launch)
     }
@@ -480,7 +542,7 @@ class MainActivity : Activity() {
             openAccessibility(); return
         }
         prefs.bubbleOn = true
-        HelperService.requestStart(tool)
+        HelperService.requestStart(tool, Surface.PRACTICE)
         startActivity(Intent(this, TestBenchActivity::class.java).putExtra(TestBenchActivity.EXTRA_TOOL, tool.name))
     }
 

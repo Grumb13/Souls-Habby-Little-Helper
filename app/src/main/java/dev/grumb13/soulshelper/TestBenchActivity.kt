@@ -41,6 +41,7 @@ import kotlin.random.Random
  */
 class TestBenchActivity : Activity() {
     private var activeView: BenchView? = null
+    private lateinit var panel: PracticePanel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,17 +61,30 @@ class TestBenchActivity : Activity() {
 
         val root = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
         val status = Ui.text(this, "", 11.5f, Ui.MUTED)
+        var primaryButton: android.widget.TextView? = null
+        var labelFor: (() -> String)? = null
+        val report: (String) -> Unit = { s ->
+            status.text = s
+            primaryButton?.let { b -> labelFor?.let { b.text = it() } }
+        }
         val bench: BenchView = when (tool) {
-            ToolId.LUCKY -> LuckyBenchView(this) { status.text = it }
-            ToolId.PETS -> PetBenchView(this) { status.text = it }
-            ToolId.BINGO -> BingoBenchView(this) { status.text = it }
-            ToolId.MIMIC -> MimicBenchView(this) { status.text = it }
-            ToolId.SWEET -> SweetBenchView(this) { status.text = it }
-            ToolId.HERO -> HeroBenchView(this) { status.text = it }
-            ToolId.COLLAGE -> TeamBenchView(this) { status.text = it }
+            ToolId.LUCKY -> LuckyBenchView(this) { report(it) }
+            ToolId.PETS -> PetBenchView(this) { report(it) }
+            ToolId.BINGO -> BingoBenchView(this) { report(it) }
+            ToolId.MIMIC -> MimicBenchView(this) { report(it) }
+            ToolId.SWEET -> SweetBenchView(this) { report(it) }
+            ToolId.HERO -> HeroBenchView(this) { report(it) }
+            ToolId.COLLAGE -> TeamBenchView(this) { report(it) }
         }
         activeView = bench
+        luckyGoal = (bench as? LuckyBenchView)?.goal
+        labelFor = { bench.primaryLabel }
         root.addView(bench, FrameLayout.LayoutParams(-1, -1))
+
+        panel = PracticePanel(this, tool, ev.color)
+        if (visible) PracticePanel.active = panel
+        val panelLp = FrameLayout.LayoutParams(-1, -2, Gravity.TOP)
+        root.addView(panel, panelLp)
 
         // Diskret kontrolpanel nederst i appens eget kortdesign (Ui.PANEL, iconTile, afrundet luk-knap).
         val bar = Ui.vertical(this).apply {
@@ -81,29 +95,41 @@ class TestBenchActivity : Activity() {
         val topRow = Ui.horizontal(this)
         topRow.addView(Ui.iconTile(this, ev.icon, ev.color, 34, 11f))
         val info = Ui.vertical(this).apply {
-            addView(Ui.text(this@TestBenchActivity, "TEST BENCH · ${ev.name}".uppercase(), 9.5f, Ui.MUTED, Ui.HEAVY).apply { letterSpacing = 0.08f })
+            // Plads til to linjer status fra start, så brættet ikke flytter sig, når teksten bliver længere.
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(50f * resources.configuration.fontScale.coerceIn(1f, 1.3f)).toInt()
+            addView(Ui.text(this@TestBenchActivity, "PRACTICE · ${ev.name}".uppercase(), 9.5f, Ui.MUTED, Ui.HEAVY).apply { letterSpacing = 0.08f })
             addView(status.apply { setTextColor(Ui.ON); textSize = 12.5f; setPadding(0, dp(2), 0, 0) })
         }
         topRow.addView(info, Ui.lp(0, -2, 1f).apply { marginStart = dp(10); marginEnd = dp(8) })
         val closeBtn = FrameLayout(this).apply {
-            background = Ui.rounded(this@TestBenchActivity, 0x12FFFFFF, 17f)
+            // Trykfladen er 48 dp, selv om cirklen kun ses som 34.
+            background = android.graphics.drawable.InsetDrawable(Ui.rounded(this@TestBenchActivity, 0x12FFFFFF, 17f), dp(7))
+            setPadding(0, 0, 0, 0)
             contentDescription = "Close"
             addView(Ui.icon(this@TestBenchActivity, R.drawable.ic_close, Ui.ON, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             setOnClickListener { finish() }
         }
         val extra = bench.extraControl(this)
-        if (extra == null) {
-            topRow.addView(Ui.button(this, bench.primaryLabel, "pri", small = true) { bench.onPrimary() },
-                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+        val big = resources.configuration.fontScale > 1.3f   // stor skrift: hver knap får sin egen linje
+        if (extra == null && !big) {
+            val pri = Ui.button(this, bench.primaryLabel, "pri", small = true) { panel.reset(); bench.onPrimary() }
+            primaryButton = pri
+            topRow.addView(pri, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
             topRow.addView(closeBtn)
             bar.addView(topRow)
         } else {
             topRow.addView(closeBtn)
             bar.addView(topRow)
-            val actions = Ui.horizontal(this).apply { setPadding(0, dp(8), 0, 0) }
-            actions.addView(extra, Ui.lp(0, -2, 1f).apply { marginEnd = dp(8) })
-            actions.addView(Ui.button(this, bench.primaryLabel, "pri", small = true) { bench.onPrimary() })
+            val actions = (if (big) Ui.vertical(this) else Ui.horizontal(this)).apply { setPadding(0, dp(8), 0, 0) }
+            if (extra != null) {
+                if (big) actions.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(extra) }, Ui.lp().apply { bottomMargin = dp(8) })
+                else actions.addView(extra, Ui.lp(0, -2, 1f).apply { marginEnd = dp(8) })
+            }
+            val pri = Ui.button(this, bench.primaryLabel, "pri", small = true) { panel.reset(); bench.onPrimary() }
+            primaryButton = pri
+            actions.addView(pri)
             bar.addView(actions)
         }
 
@@ -111,17 +137,49 @@ class TestBenchActivity : Activity() {
             setMargins(dp(12), 0, dp(12), dp(14))
         }
         root.addView(bar, barLp)
+        var navLeft = 0; var navTop = 0; var navRight = 0; var navBottom = 0
+        fun syncLayout() {
+            val w = root.width; val h = root.height
+            if (w <= 0 || h <= 0) return
+            val fallbackBar = h - dp(if (extra == null && !big) 88 else 132)
+            val barTop = if (bar.height > 0 && bar.top > 0) bar.top else fallbackBar
+            val panelTop = navTop + dp(8)
+            val heightLimit = (barTop - panelTop - dp(6)).coerceAtLeast(dp(72))
+            if (panel.heightLimit != heightLimit) panel.heightLimit = heightLimit
+            val top = maxOf(panelTop, if (panel.openHeight > 0) panel.top + panel.openHeight + dp(4) else panelTop)
+            val bottom = minOf(h, barTop - dp(4)).coerceAtLeast(top)
+            val newTop = top.coerceAtLeast(0)
+            val newBottomInset = (h - bottom).coerceAtLeast(0)
+            if (bench.topInset != newTop || bench.bottomInset != newBottomInset ||
+                bench.leftInset != navLeft || bench.rightInset != navRight) {
+                bench.topInset = newTop
+                bench.bottomInset = newBottomInset
+                bench.leftInset = navLeft
+                bench.rightInset = navRight
+                bench.onInsetsChanged()
+                bench.invalidate()
+            }
+        }
         root.setOnApplyWindowInsetsListener { _, ins ->
-            val nav = ins.getInsets(WindowInsets.Type.navigationBars())
-            barLp.bottomMargin = nav.bottom + dp(14)
-            bench.bottomInset = nav.bottom + dp(if (extra == null) 88 else 132)
-            bench.onInsetsChanged()
-            bench.invalidate()
+            val nav = ins.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout())
+            navLeft = nav.left; navTop = nav.top; navRight = nav.right; navBottom = nav.bottom
+            panelLp.setMargins(navLeft + dp(12), navTop + dp(8), navRight + dp(12), 0)
+            panel.requestLayout()
+            barLp.leftMargin = navLeft + dp(12); barLp.rightMargin = navRight + dp(12)
+            barLp.bottomMargin = navBottom + dp(14)
             bar.requestLayout()
+            root.post { syncLayout() }
             ins
         }
+        val relayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncLayout() }
+        root.addOnLayoutChangeListener(relayout)
+        panel.addOnLayoutChangeListener(relayout)
+        bar.addOnLayoutChangeListener(relayout)
 
+        // Som MainActivity: uden dette lægger Android 11-14 selv luft til bundlinjen, oven i vores egen.
+        @Suppress("DEPRECATION") window.setDecorFitsSystemWindows(false)
         setContentView(root)
+        root.post { syncLayout() }
         window.insetsController?.let {
             it.hide(WindowInsets.Type.statusBars())
             it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -130,11 +188,14 @@ class TestBenchActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        PracticePanel.active = panel
+        luckyGoal = (activeView as? LuckyBenchView)?.goal
         visible = true
         HelperService.refreshFront()
     }
 
     override fun onPause() {
+        if (PracticePanel.active === panel) PracticePanel.active = null
         visible = false
         HelperService.refreshFront()
         activeView?.onStopBench()
@@ -145,12 +206,17 @@ class TestBenchActivity : Activity() {
         const val EXTRA_TOOL = "tool"
         /** Læses af boble-tjenesten (samme proces): testbænken tæller som Souls. */
         @Volatile var visible = false
+        internal var luckyGoal: Int? = null
     }
 }
 
 private abstract class BenchView(ctx: Context) : View(ctx) {
     open val primaryLabel: String = "Reset"
     var bottomInset: Int = 0
+    var topInset: Int = 0
+    var leftInset: Int = 0
+    var rightInset: Int = 0
+    protected fun area(): PracticeArea = PracticeGeometry.area(width, height, leftInset, topInset, rightInset, bottomInset)
     protected fun effW(): Float = minOf(width.toFloat(), height * 9f / 16f)
     abstract fun onPrimary()
     open fun extraControl(ctx: Context): View? = null
@@ -165,6 +231,8 @@ private class LuckyBenchView(ctx: Context, private val onStatus: (String) -> Uni
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFD8D4EA.toInt(); textAlign = Paint.Align.CENTER; typeface = Ui.BOLD }
     private val rnd = Random(SystemClock.uptimeMillis())
+    var goal = Prefs(ctx).luckyTarget
+        private set
     private var mask = 0
     private var current: Shape = nextShape()
     private var hold: Shape? = null
@@ -175,9 +243,21 @@ private class LuckyBenchView(ctx: Context, private val onStatus: (String) -> Uni
 
     init { updateStatus() }
 
-    private val s get() = effW() / 540f
-    private val xOff get() = (width - 540f * s) / 2f
-    private val yOff get() = minOf((height - 1202f * s) / 2f, height - maxOf(bottomInset, context.dp(92)) - 1012f * s)
+    override fun extraControl(ctx: Context): View = Ui.horizontal(ctx).apply {
+        addView(Ui.text(ctx, "Goal", 12f, Ui.MUTED, Ui.BOLD), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ctx.dp(8) })
+        addView(Ui.segmented(ctx, listOf("20", "25"), if (goal == LuckyPractice.GOAL_25) 1 else 0) { i ->
+            goal = if (i == 1) LuckyPractice.GOAL_25 else LuckyPractice.GOAL_20
+            TestBenchActivity.luckyGoal = goal
+            HelperService.practiceGoalChanged()
+            if (LuckyPractice.reached(Board.count(mask), goal)) previewPos = null
+            updateStatus(); invalidate()
+        })
+    }
+
+    private val fit get() = PracticeGeometry.fit(area(), PracticeGeometry.LUCKY)
+    private val s get() = fit.scale
+    private val xOff get() = fit.xOff
+    private val yOff get() = fit.yOff
     private fun x(v: Float) = xOff + v * s
     private fun y(v: Float) = yOff + v * s
     private val grid get() = BoardGrid(x(BoardGrid.REF_X0), y(BoardGrid.REF_Y0), BoardGrid.REF_PITCH * s)
@@ -193,9 +273,11 @@ private class LuckyBenchView(ctx: Context, private val onStatus: (String) -> Uni
         val n = Board.count(mask)
         val pv = previewPos
         onStatus(when {
-            n >= Board.CELLS -> "Board complete (25/25) · $placements moves"
+            LuckyPractice.reached(n, goal) ->
+                if (goal == LuckyPractice.GOAL_25) "Board complete (25/25) · $placements moves"
+                else "Goal reached (${LuckyPractice.flipped(n, goal)}/$goal) · $placements moves"
             pv != null -> "Previewing ${current.label} · tap Choose or Cancel"
-            else -> "Flipped $n/25 · $placements move${if (placements == 1) "" else "s"} · tap tile or Hold"
+            else -> "Flipped ${LuckyPractice.flipped(n, goal)}/$goal · $placements move${if (placements == 1) "" else "s"} · tap tile or Hold"
         })
     }
 
@@ -204,6 +286,7 @@ private class LuckyBenchView(ctx: Context, private val onStatus: (String) -> Uni
         if (e.actionMasked == MotionEvent.ACTION_DOWN) { downX = e.x; downY = e.y; return true }
         if (e.actionMasked != MotionEvent.ACTION_UP) return true
         if (hypot(e.x - downX, e.y - downY) > context.dp(20f)) return true
+        if (LuckyPractice.reached(Board.count(mask), goal)) return true
 
         val pv = previewPos
         if (pv != null) {
@@ -231,7 +314,7 @@ private class LuckyBenchView(ctx: Context, private val onStatus: (String) -> Uni
             return true
         }
 
-        if (Board.count(mask) >= Board.CELLS) return true
+        if (LuckyPractice.reached(Board.count(mask), goal)) return true
         val g = grid; val h = g.tileSize / 2f
         for (r in 0 until Board.N) for (c in 0 until Board.N) {
             if (e.x in g.cx(c) - h..g.cx(c) + h && e.y in g.cy(r) - h..g.cy(r) + h) {
@@ -394,7 +477,10 @@ private class PetBenchView(ctx: Context, private val onStatus: (String) -> Unit)
         }
     }
 
-    private fun grid() = PetGrid(width / 2f, height * 0.50f, effW() / 540f)
+    private fun grid(): PetGrid {
+        val fit = PracticeGeometry.fit(area(), PracticeGeometry.PETS)
+        return PetGrid(fit.x(270f), fit.y(265f), fit.scale)
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -447,8 +533,10 @@ private class PetBenchView(ctx: Context, private val onStatus: (String) -> Unit)
         if (countdown > 0) {
             text.textSize = 44f * k
             p.color = 0xAA0B0B1A.toInt()
-            c.drawCircle(width / 2f, height * 0.22f, 34f * k, p)
-            c.drawText("$countdown", width / 2f, height * 0.22f - (text.ascent() + text.descent()) / 2f, text)
+            val timerX = g.cx
+            val timerY = g.cy - 223f * k
+            c.drawCircle(timerX, timerY, 34f * k, p)
+            c.drawText("$countdown", timerX, timerY - (text.ascent() + text.descent()) / 2f, text)
         }
     }
 }
@@ -460,15 +548,17 @@ private class BingoBenchView(ctx: Context, private val onStatus: (String) -> Uni
     private val handler = Handler(Looper.getMainLooper())
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rnd = Random(SystemClock.uptimeMillis())
-    private var open = 0
+    private val round = dev.grumb13.soulshelper.game.PracticeBingo()
+    private val open get() = round.open
     private var waiting = false
-    private val openCols = intArrayOf(0xFF502D67.toInt(), 0xFF433A32.toInt(), 0xFF741F10.toInt())
+    private val mine = 0xFF62277F.toInt()
+    private val randomTile = 0xFF134678.toInt()
 
     init { updateStatus() }
 
     override fun onPrimary() {
         handler.removeCallbacksAndMessages(null)
-        open = 0; waiting = false
+        round.reset(); waiting = false
         updateStatus(); invalidate()
     }
 
@@ -476,12 +566,15 @@ private class BingoBenchView(ctx: Context, private val onStatus: (String) -> Uni
         handler.removeCallbacksAndMessages(null)
         if (waiting) {
             val closed = (0 until Bingo.CELLS).filter { open shr it and 1 == 0 }
-            if (closed.isNotEmpty() && Integer.bitCount(open) % 2 == 1) open = open or (1 shl closed[rnd.nextInt(closed.size)])
+            if (closed.isNotEmpty() && Integer.bitCount(open) % 2 == 1) round.mark(closed.random(rnd), false, SystemClock.uptimeMillis())
             waiting = false; updateStatus(); invalidate()
         }
     }
 
-    private fun grid() = BingoGrid(width / 2f, height * 0.50f, effW() / 540f)
+    private fun grid(): BingoGrid {
+        val fit = PracticeGeometry.fit(area(), PracticeGeometry.BINGO)
+        return BingoGrid(fit.x(270f), fit.y(235f), fit.scale)
+    }
 
     private fun updateStatus() {
         val n = Integer.bitCount(open); val b = Bingo.bingos(open)
@@ -499,12 +592,12 @@ private class BingoBenchView(ctx: Context, private val onStatus: (String) -> Uni
         for (i in 0 until Bingo.CELLS) {
             if (open shr i and 1 == 1) continue
             if (e.x in g.x(i) - h..g.x(i) + h && e.y in g.y(i) - h..g.y(i) + h) {
-                open = open or (1 shl i)
+                round.mark(i, true, SystemClock.uptimeMillis())
                 waiting = true
                 updateStatus(); invalidate()
                 handler.postDelayed({
                     val closed = (0 until Bingo.CELLS).filter { open shr it and 1 == 0 }
-                    if (closed.isNotEmpty()) open = open or (1 shl closed[rnd.nextInt(closed.size)])
+                    if (closed.isNotEmpty()) round.mark(closed.random(rnd), false, SystemClock.uptimeMillis())
                     waiting = false
                     updateStatus(); invalidate()
                 }, 400)
@@ -518,20 +611,66 @@ private class BingoBenchView(ctx: Context, private val onStatus: (String) -> Uni
         c.drawColor(0xFFC8A070.toInt())
         val g = grid(); val k = g.scale
         p.style = Paint.Style.FILL
-        p.color = 0xFF645A4A.toInt()
+        p.color = 0xFF827665.toInt()
         c.drawRect(g.cx - 178f * k, g.cy - 178f * k, g.cx + 178f * k, g.cy + 178f * k, p)
         val h = g.half
         for (i in 0 until Bingo.CELLS) {
             val x = g.x(i); val y = g.y(i)
             val isOpen = open shr i and 1 == 1
-            p.color = if (isOpen) openCols[i % openCols.size] else 0xFFDCAD68.toInt()
+            p.color = if (isOpen) (if (round.mine(i)) mine else randomTile) else 0xFFDCAD68.toInt()
             c.drawRect(x - h, y - h, x + h, y + h, p)
             if (isOpen) {
                 // Lille ikon midt i feltet (langt inden for feltets yderkant, som BingoScanner måler).
                 p.color = 0xFFD9C08C.toInt()
-                c.drawCircle(x, y, 10f * k, p)
+                if (round.mine(i)) c.drawCircle(x, y, 9f * k, p)
+                else c.drawRect(x - 8*k, y - 8*k, x + 8*k, y + 8*k, p)
             }
         }
+        val now = SystemClock.uptimeMillis()
+        var animating = false
+        val gold = 0xFFFFDC68.toInt()
+        p.strokeCap = Paint.Cap.ROUND
+        // Tynd streg: kantprøverne skal stadig se det mørke felt, også ved en krydsning.
+        Bingo.LINES.forEachIndexed { j, line ->
+            val start = round.since[j]
+            if (start >= 0) {
+                val a = Integer.numberOfTrailingZeros(line); val b = 31 - Integer.numberOfLeadingZeros(line)
+                val f = ((now - start) / 300f).coerceIn(0f, 1f)
+                if (f < 1f) animating = true
+                val x = g.x(a) + f * (g.x(b) - g.x(a)); val y = g.y(a) + f * (g.y(b) - g.y(a))
+                p.strokeWidth = 6f*k; p.color = 0x38FFCC40
+                c.drawLine(g.x(a), g.y(a), x, y, p)
+                p.strokeWidth = 2.4f*k; p.color = gold
+                c.drawLine(g.x(a), g.y(a), x, y, p)
+            }
+        }
+        c.save(); c.translate(g.cx, g.cy); c.scale(k, k)
+        p.typeface = Ui.HEAVY; p.textSize = 19f; p.textAlign = Paint.Align.LEFT
+        p.color = mine; c.drawCircle(-157f, -205f, 9f, p)
+        p.color = randomTile; c.drawRect(-59f, -214f, -41f, -196f, p)
+        p.color = 0xFF281A16.toInt(); c.drawText("You", -139f, -198f, p); c.drawText("Random", -32f, -198f, p)
+        val n = Integer.bitCount(open)
+        c.drawText("Turn ${minOf(n / 2 + 1, Bingo.TURNS)}/${Bingo.TURNS}", 78f, -198f, p)
+        val times = round.since.filter { it >= 0 }.sorted()
+        p.textSize = 23f; c.drawText("Bingos: ${times.size}", -175f, 226f, p)
+        for (i in 0 until Bingo.TOP) {
+            val lit = i < times.size
+            val pulse = if (lit) (1f - (now - times[i]) / 480f).coerceIn(0f, 1f) else 0f
+            if (pulse > 0) animating = true
+            c.save(); c.translate(-30f + i * 60f, 218f)
+            if (lit) {
+                p.color = if (i == Bingo.TOP - 1) 0x99FFE47AL.toInt() else 0x45FFDE54
+                c.drawCircle(0f, 0f, 26f + 6f * pulse, p)
+            }
+            c.scale(1f + pulse * 0.16f, 1f + pulse * 0.16f)
+            p.color = 0xFF493125.toInt(); c.drawRoundRect(-21f,-17f,21f,16f,6f,6f,p)
+            p.color = if (lit) gold else 0xFF99765D.toInt()
+            c.drawRoundRect(-18f,-14f,18f,-4f,3f,3f,p); c.drawRect(-18f,-1f,18f,13f,p)
+            p.color = if (lit) 0xFF8A4614.toInt() else 0xFF493125.toInt(); c.drawRect(-4f,-6f,4f,5f,p)
+            c.restore()
+        }
+        c.restore()
+        if (animating) postInvalidateOnAnimation()
     }
 }
 
@@ -546,10 +685,19 @@ private class MimicBenchView(ctx: Context, private val onStatus: (String) -> Uni
     private var open = Mimic.ALL
     private var at = 24
     private var moving = false
+    private var mode = MimicPractice.Mode.NORMAL
 
     override val primaryLabel = "New board"
 
     init { newBoard() }
+
+    override fun extraControl(ctx: Context): View = Ui.horizontal(ctx).apply {
+        addView(Ui.text(ctx, "Mimic", 12f, Ui.MUTED, Ui.BOLD), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ctx.dp(8) })
+        addView(Ui.segmented(ctx, MimicPractice.Mode.entries.map { it.label }, mode.ordinal) { i ->
+            onStopBench()                     // et hop i gang gøres færdigt; ellers mistede Mimic sin tur
+            mode = MimicPractice.Mode.entries[i]
+        })
+    }
 
     private fun newBoard() {
         handler.removeCallbacksAndMessages(null)
@@ -569,14 +717,16 @@ private class MimicBenchView(ctx: Context, private val onStatus: (String) -> Uni
     override fun onStopBench() {
         handler.removeCallbacksAndMessages(null)
         if (moving) {
-            val h = Mimic.hops(open, at)
-            val choices = (0 until Mimic.CELLS).filter { h and Mimic.bit(it) != 0L }
-            if (choices.isNotEmpty()) at = choices[rnd.nextInt(choices.size)]
+            val to = MimicPractice.next(mode, open, at, rnd.nextInt())
+            if (to >= 0) at = to
             moving = false; updateStatus(); invalidate()
         }
     }
 
-    private fun grid() = MimicGrid(width / 2f, height * 0.50f, effW() / 540f)
+    private fun grid(): MimicGrid {
+        val fit = PracticeGeometry.fit(area(), PracticeGeometry.MIMIC)
+        return MimicGrid(fit.x(270f), fit.y(240f), fit.scale)
+    }
 
     private fun updateStatus() {
         val left = maxOf(0, Mimic.bombsLeft(open))
@@ -607,11 +757,11 @@ private class MimicBenchView(ctx: Context, private val onStatus: (String) -> Uni
         moving = true
         updateStatus(); invalidate()
         handler.postDelayed({
-            val choices = (0 until Mimic.CELLS).filter { h and Mimic.bit(it) != 0L }
-            if (choices.isNotEmpty()) at = choices[rnd.nextInt(choices.size)]
+            val to = MimicPractice.next(mode, open, at, rnd.nextInt())
+            if (to >= 0) at = to
             moving = false
             updateStatus(); invalidate()
-        }, 500)
+        }, MimicPractice.HOP_PAUSE_MS)
         return true
     }
 
@@ -645,7 +795,8 @@ private class MimicBenchView(ctx: Context, private val onStatus: (String) -> Uni
 
 /** Syntetisk Find a Hero (3, 4 eller 6 kort) med 60 fps blandingsanimation, der passer med HeroScanner + HeroTracker. */
 private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit) : BenchView(ctx) {
-    private class Card(var x: Float, var y: Float, val hero: Boolean)
+    private class Card(var x: Float, var y: Float, val hero: Boolean, val figure: Int)
+    private val art = PracticeCards()
 
     private val handler = Handler(Looper.getMainLooper())
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -662,12 +813,14 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
     private var fromAx = 0f; private var fromAy = 0f; private var fromBx = 0f; private var fromBy = 0f
     private var swapStart = 0L; private var swapDur = 260L
     private var tickerUntil = 0L
+    private var ticking = false
 
     /** Holder billedstrømmen i gang under LOOK og SHUFFLE, så VirtualDisplay leverer frames til HeroTracker. */
     private val frameTicker = object : Runnable {
         override fun run() {
+            if (!ticking) return
             val keep = phase == "LOOK" || phase == "SHUFFLE" || SystemClock.uptimeMillis() < tickerUntil
-            if (!keep) return
+            if (!keep) { ticking = false; return }
             invalidate()
             postOnAnimation(this)
         }
@@ -675,7 +828,13 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
 
     private fun startTicker() {
         removeCallbacks(frameTicker)
+        ticking = true
         postOnAnimation(frameTicker)
+    }
+
+    private fun stopTicker() {
+        removeCallbacks(frameTicker)
+        ticking = false
     }
 
     override val primaryLabel = "Start round"
@@ -688,30 +847,29 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
         addView(Ui.text(ctx, "Cards", 12f, Ui.MUTED, Ui.BOLD), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ctx.dp(8) })
         addView(Ui.segmented(ctx, listOf("3", "4", "6"), modeIdx) { i ->
             modeIdx = i
+            PracticePanel.forTool(ToolId.HERO)?.reset()
             resetIdle()
             onStatus("${modes[modeIdx]} cards selected · tap Start round")
         })
     }
 
-    private fun heroScale() = effW() / 360f
-    private fun heroXOff(k: Float) = (width - 360f * k) / 2f
-    private fun heroYOff(k: Float) = minOf((height - 801f * k) / 2f, height - maxOf(bottomInset, context.dp(132)) - 662f * k)
+    private var revealAt = 0L
+    private fun heroFit() = PracticeGeometry.heroFit(area(), height)
+    private fun heroScale() = heroFit().scale
 
     private fun slotCoords(n: Int): List<Pair<Float, Float>> {
-        val k = heroScale()
-        val xOff = heroXOff(k)
-        val yOff = heroYOff(k)
+        val fit = heroFit()
         val raw = when (n) {
             3 -> listOf(86f to 531f, 180f to 531f, 273f to 531f)
             4 -> listOf(127f to 485f, 233f to 485f, 127f to 586f, 233f to 586f)
             else -> listOf(90f to 485f, 180f to 485f, 270f to 485f, 90f to 586f, 180f to 586f, 270f to 586f)
         }
-        return raw.map { (x, y) -> (xOff + x * k) to (yOff + y * k) }
+        return raw.map { (x, y) -> fit.x(x) to fit.y(y) }
     }
 
     private fun resetIdle() {
         handler.removeCallbacksAndMessages(null)
-        removeCallbacks(stepAnim); removeCallbacks(frameTicker)
+        removeCallbacks(stepAnim); stopTicker()
         phase = "IDLE"; faceUp = false; swapA = null; swapB = null; tickerUntil = 0L
         if (width > 0) setupCards()
         invalidate()
@@ -721,7 +879,8 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
         val n = modes[modeIdx]
         val at = slotCoords(n)
         val heroIdx = rnd.nextInt(n)
-        cards = at.mapIndexed { i, (x, y) -> Card(x, y, i == heroIdx) }
+        val figures = (0 until art.count).shuffled(rnd)
+        cards = at.mapIndexed { i, (x, y) -> Card(x, y, i == heroIdx, figures[i]) }
         order = cards.toMutableList()
     }
 
@@ -744,14 +903,14 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
 
     override fun onPrimary() {
         handler.removeCallbacksAndMessages(null)
-        removeCallbacks(stepAnim); removeCallbacks(frameTicker)
+        removeCallbacks(stepAnim); stopTicker()
         if (width == 0) return
         setupCards()
         faceUp = true; phase = "LOOK"; tickerUntil = 0L
-        onStatus("Remember the gold-bordered hero card (${modes[modeIdx]} cards)")
+        onStatus("Find the hero shown above (${modes[modeIdx]} cards)")
         startTicker()
         handler.postDelayed({
-            faceUp = false; phase = "SHUFFLE"; swapsLeft = modes[modeIdx] * 2 + 3
+            faceUp = false; phase = "SHUFFLE"; swapsLeft = dev.grumb13.soulshelper.game.HeroTracker.usualSwaps(cards.size)
             onStatus("Shuffling…")
             invalidate()
             handler.postDelayed({ startNextSwap() }, 450)
@@ -798,7 +957,7 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
 
     override fun onStopBench() {
         handler.removeCallbacksAndMessages(null)
-        removeCallbacks(stepAnim); removeCallbacks(frameTicker)
+        removeCallbacks(stepAnim); stopTicker()
         swapA = null; swapB = null; tickerUntil = 0L
         if (phase == "LOOK" || phase == "SHUFFLE") resetIdle()
     }
@@ -811,7 +970,7 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
         val hh = (if (cards.size == 3) 104f else 90f) * k / 2f
         for (card in order) {
             if (e.x in card.x - hw..card.x + hw && e.y in card.y - hh..card.y + hh) {
-                faceUp = true; phase = "REVEAL"
+                faceUp = true; phase = "REVEAL"; revealAt = SystemClock.uptimeMillis()
                 onStatus(if (card.hero) "Correct! You found the hero card" else "Missed — try another round")
                 invalidate()
                 return true
@@ -823,9 +982,10 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
     override fun onDraw(c: Canvas) {
         c.drawColor(0xFF463226.toInt())
         if (width == 0) return
-        val k = heroScale()
-        val xOff = heroXOff(k)
-        val yOff = heroYOff(k)
+        val fit = heroFit()
+        val k = fit.scale
+        val xOff = fit.xOff
+        val yOff = fit.yOff
         // Varm beige bord (188, 169, 145) – nøjagtig farve for HeroScanner.isTable.
         p.style = Paint.Style.FILL
         p.color = 0xFFBCA991.toInt()
@@ -833,14 +993,29 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
 
         val cw = (if (cards.size == 3) 80f else 70f) * k
         val ch = (if (cards.size == 3) 104f else 90f) * k
-        val sorted = cards.sortedBy { if (it === swapA || it === swapB) 1 else 0 }
+        if (phase != "IDLE" && cards.isNotEmpty()) {
+            val targetX = fit.x(180f)
+            val targetY = fit.y(360f)
+            art.front(c, targetX, targetY, 62f * k, 80f * k, cards.first { it.hero }.figure)
+            p.color = Color.WHITE; p.textAlign = Paint.Align.CENTER; p.typeface = Ui.HEAVY; p.textSize = 14f * k
+            c.drawText("Find this hero", targetX, targetY - 49f * k, p)
+        }
+        val flip = if (phase == "REVEAL") ((SystemClock.uptimeMillis() - revealAt) / 280f).coerceIn(0f, 1f) else 1f
+        if (flip < 1f) postInvalidateOnAnimation()
+        val front = faceUp && flip >= 0.5f
+        val sorted = if (swapA == null) cards else cards.sortedBy { if (it === swapA || it === swapB) 1 else 0 }
         for (card in sorted) {
-            if (faceUp && card.hero) {
+            if (flip < 1f) {
+                c.save()
+                c.scale(kotlin.math.abs(2f * flip - 1f), 1f, card.x, card.y)
+            }
+            if (front && card.hero) {
                 p.color = 0xFFFDD255.toInt()
                 c.drawRect(card.x - cw / 2f - 3.5f * k, card.y - ch / 2f - 3.5f * k, card.x + cw / 2f + 3.5f * k, card.y + ch / 2f + 3.5f * k, p)
             }
-            p.color = if (faceUp) 0xFF3C6E78.toInt() else 0xFF504439.toInt()
-            c.drawRect(card.x - cw / 2f, card.y - ch / 2f, card.x + cw / 2f, card.y + ch / 2f, p)
+            if (front) art.front(c, card.x, card.y, cw, ch, card.figure)
+            else art.back(c, card.x, card.y, cw, ch)
+            if (flip < 1f) c.restore()
         }
     }
 }
@@ -849,91 +1024,112 @@ private class HeroBenchView(ctx: Context, private val onStatus: (String) -> Unit
 
 /** Syntetisk 6×6-bræt med bolsjer, kager, to bytter pr. runde og Golden Board, i mål som SweetGiftScanner. */
 private class SweetBenchView(ctx: Context, private val onStatus: (String) -> Unit) : BenchView(ctx) {
-    override val primaryLabel = "Draw"
+    private val round = SweetPractice()
+    override val primaryLabel get() = if (round.awaitingAccept) "Accept" else "Draw"
     private val handler = Handler(Looper.getMainLooper())
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val rnd = Random(SystemClock.uptimeMillis())
     private var candies = IntArray(6); private var cookies = IntArray(6)
     private val tiles = IntArray(SweetGift.CELLS)          // 0 = almindelig, 1 = guld, 2 = Golden Gate
+    private val face = IntArray(SweetGift.CELLS)           // hvilken af de fire præmier et guldfelt viser på Golden Board
+    private val faceCols = intArrayOf(0xFF7A7090.toInt(), 0xFFC8508C.toInt(), 0xFF2F8F6A.toInt(), 0xFF2F6FC0.toInt())
     private var golden = false
-    private var left = SweetGift.MAX_SWAPS
-    private var editing = false
     private val picked = ArrayList<Int>()
     private var candy = -1; private var cookie = -1        // trukket type i denne runde
-    private var busy = false
     private val candyCols = intArrayOf(0xFFF39A22.toInt(), 0xFF4FB02E.toInt(), 0xFF2D8CE8.toInt(), 0xFFD02A2A.toInt(), 0xFF7A35C8.toInt(), 0xFFF9EEF6.toInt())
     private val cookieCols = intArrayOf(0xFF9A5A28.toInt(), 0xFFF6F1EA.toInt(), 0xFF35231E.toInt(), 0xFFC02424.toInt(), 0xFF6E9A3A.toInt(), 0xFFE8B838.toInt())
+
+    private var kind: android.widget.TextView? = null                     // knappen, der skifter mellem de to bræt
 
     init { newRound(false) }
 
     private fun newRound(gold: Boolean) {
-        golden = gold; left = SweetGift.MAX_SWAPS; editing = false; picked.clear(); candy = -1; cookie = -1; busy = false
+        golden = gold
+        kind?.text = kindLabel()
+        round.newRound()
+        picked.clear(); candy = -1; cookie = -1
         candies = IntArray(6) { rnd.nextInt(6) }; cookies = IntArray(6) { rnd.nextInt(6) }
         tiles.fill(0)
         val at = (0 until SweetGift.CELLS).shuffled(rnd)
-        for (i in 0 until 4) tiles[at[i]] = 1
+        for (i in 0 until 4) { tiles[at[i]] = 1; face[at[i]] = if (gold) i else 0 }
         if (!gold) for (i in 4 until 6) tiles[at[i]] = 2
         refresh()
     }
 
     private fun refresh(text: String? = null) {
+        val pending = round.pending
         onStatus(text ?: when {
-            editing -> "Pick two tiles, then Complete"
-            left == 0 -> "No swaps left · tap Draw"
-            else -> "Tap the bar to swap ($left/2), or Draw"
+            pending != null -> "${pending.summary} · Tap Accept to continue"
+            round.editing -> "Pick two tiles, then Complete"
+            round.left == 0 -> "No swaps left · tap Draw"
+            else -> "Tap the bar to swap (${round.left}/2), or Draw"
         })
         invalidate()
     }
 
-    override fun extraControl(ctx: Context): View = Ui.button(ctx, "Golden Board", "sec", small = true) {
+    private fun kindLabel() = if (golden) "Normal Board" else "Golden Board"
+
+    override fun extraControl(ctx: Context): View = Ui.button(ctx, kindLabel(), "sec", small = true) {
         handler.removeCallbacksAndMessages(null); newRound(!golden)
-    }
+        PracticePanel.forTool(ToolId.SWEET)?.reset()       // forklaringen gjaldt det gamle bræt
+    }.also { kind = it }
 
     override fun onPrimary() {
-        if (busy || editing) return
-        busy = true; left = 0
+        if (round.drawing) return
+        if (round.awaitingAccept) {
+            val gate = round.accept() ?: return
+            newRound(gate)
+            return
+        }
+        if (!round.beginDraw()) return
         candy = candies[rnd.nextInt(6)]
         refresh("Drawing a candy…")
         handler.postDelayed({ cookie = cookies[rnd.nextInt(6)]; refresh("Drawing a cookie…") }, 900)
         handler.postDelayed({
             val won = (0 until SweetGift.CELLS).filter { cookies[it / 6] == cookie && candies[it % 6] == candy }
             val gate = won.any { tiles[it] == 2 }
-            refresh(if (gate) "Golden Gate! The next board is golden" else "Won ${won.size} rewards, ${won.count { tiles[it] == 1 }} gold")
-            handler.postDelayed({ newRound(gate) }, 1600)
+            round.resolve(won.size, won.count { tiles[it] == 1 }, gate)
+            refresh()
         }, 1800)
     }
 
     override fun onStopBench() {
         handler.removeCallbacksAndMessages(null)
-        if (busy) newRound(false)
+        val wasDrawing = round.drawing
+        round.cancelDraw()
+        if (wasDrawing) { candy = -1; cookie = -1 }
+        if (!round.awaitingAccept && !round.editing) refresh()
     }
 
     private fun grid(): SweetGiftGrid {
-        val k = effW() / 540f
-        val pitch = SweetGiftGrid.PITCH * k
-        val cx = width * 0.5f + 0.566f * pitch
-        val maxCy = height - maxOf(bottomInset, context.dp(132)) - 5.2f * pitch
-        val cy = minOf(height * 0.45f, maxCy).coerceAtLeast(4.3f * pitch)
-        return SweetGiftGrid(cx, cy, k)
+        val fit = PracticeGeometry.fit(area(), PracticeGeometry.SWEET)
+        return SweetGiftGrid(fit.x(270f + 0.566f * SweetGiftGrid.PITCH), fit.y(260f), fit.scale)
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (e.actionMasked != MotionEvent.ACTION_UP || busy) return true
+        if (e.actionMasked != MotionEvent.ACTION_UP || round.drawing) return true
         val g = grid()
-        if (!editing) {
-            if (left > 0 && e.x in g.cx - 3.4f * g.pitch..g.cx + 2.4f * g.pitch && e.y in g.cy + 3.3f * g.pitch..g.cy + 4f * g.pitch) {
-                editing = true; refresh()
+        if (!round.editing) {
+            if (!round.awaitingAccept && round.left > 0 &&
+                e.x in g.cx - 3.4f * g.pitch..g.cx + 2.4f * g.pitch && e.y in g.cy + 3.3f * g.pitch..g.cy + 4f * g.pitch) {
+                if (round.openEditing()) refresh()
             }
             return true
         }
         if (e.y in g.cy + 3.95f * g.pitch..g.cy + 4.9f * g.pitch) {
-            if (e.x < g.cx - 0.5f * g.pitch) { picked.clear(); editing = false }
-            else if (picked.size == 2) {
-                val (a, b) = picked
-                tiles[a] = tiles[b].also { tiles[b] = tiles[a] }
-                left--; picked.clear(); editing = false
+            if (e.x < g.cx - 0.5f * g.pitch) {
+                picked.clear(); round.cancelEditing()
+            } else {
+                val swapped = picked.size == 2
+                if (swapped) {
+                    val (a, b) = picked
+                    tiles[a] = tiles[b].also { tiles[b] = tiles[a] }
+                    face[a] = face[b].also { face[b] = face[a] }
+                }
+                picked.clear()
+                round.finishEditing(swapped)
             }
             refresh(); return true
         }
@@ -984,7 +1180,7 @@ private class SweetBenchView(ctx: Context, private val onStatus: (String) -> Uni
                 }
                 1 -> {
                     box(c, x, y, h, h, 3f * k, 0xFFFFD35A.toInt())
-                    box(c, x, y, 23f * k, 23f * k, 2f * k, 0xFF7A7090.toInt())
+                    box(c, x, y, 23f * k, 23f * k, 2f * k, faceCols[face[i]])
                     box(c, x, y, 9f * k, 9f * k, 9f * k, 0xFFB9E4FF.toInt())
                 }
                 else -> {
@@ -1002,7 +1198,7 @@ private class SweetBenchView(ctx: Context, private val onStatus: (String) -> Uni
         }
         val by = g.cy + 3.62f * pitch
         when {
-            editing -> {
+            round.editing -> {
                 p.style = Paint.Style.FILL; p.color = 0xFF7A4418.toInt()
                 c.drawRoundRect(g.cx - 4.1f * pitch, g.cy + 3.3f * pitch, g.cx + 3.1f * pitch, g.cy + 5.1f * pitch, 12f * k, 12f * k, p)
                 label(c, "Select a reward to change:", g.cx - 0.5f * pitch, by, 13f * k)
@@ -1011,15 +1207,17 @@ private class SweetBenchView(ctx: Context, private val onStatus: (String) -> Uni
                 box(c, g.cx + 1.1f * pitch, y, 1.4f * pitch, 20f * k, 20f * k, 0xFF8A5626.toInt())
                 label(c, "Cancel", g.cx - 2.1f * pitch, y, 15f * k); label(c, "Complete", g.cx + 1.1f * pitch, y, 15f * k)
             }
-            left > 0 -> {
+            round.left > 0 -> {
                 box(c, g.cx - 0.5f * pitch, by, 2.75f * pitch, 17f * k, 17f * k, 0xFF5C4436.toInt())
                 label(c, "Position change limit", g.cx - 0.9f * pitch, by, 13f * k)
                 // Cifrene står med fast afstand som i spillet; scanneren sammenligner dem.
                 val x = g.cx + 1.4f * pitch
-                label(c, "$left", x - 14f * k, by, 14f * k); label(c, "/", x - 7f * k, by, 14f * k); label(c, "2", x, by, 14f * k)
+                label(c, "${round.left}", x - 14f * k, by, 14f * k); label(c, "/", x - 7f * k, by, 14f * k); label(c, "2", x, by, 14f * k)
             }
             // Lysebrun som i spillet: scanneren kender den låste bjælke på, at teksten næsten ikke lyser op.
-            else -> label(c, "Rewards cannot be changed during drawing.", g.cx - 0.6f * pitch, by, 13f * k, 0xFFDCC4B6.toInt())
+            else -> label(c,
+                if (round.awaitingAccept) "Tap Accept to continue" else "Rewards cannot be changed during drawing.",
+                g.cx - 0.6f * pitch, by, 13f * k, 0xFFDCC4B6.toInt())
         }
     }
 }
@@ -1031,9 +1229,9 @@ private class TeamBenchView(ctx: Context, private val onStatus: (String) -> Unit
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private var team = 0
     private var page = 0
-    private val tab get() = width / 5f
-    private val tabY get() = height * 0.18f
-    private val pageY get() = height - maxOf(bottomInset.toFloat(), context.dp(92f)) - context.dp(64f)
+    private val tab get() = area().width / 5f
+    private val tabY get() = area().top + context.dp(42f) // plads til overskriften over fanerne
+    private val pageY get() = area().bottom - context.dp(56f)
 
     init { status() }
 
@@ -1043,8 +1241,9 @@ private class TeamBenchView(ctx: Context, private val onStatus: (String) -> Unit
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked != MotionEvent.ACTION_UP) return true
-        if (e.y in tabY..tabY + context.dp(44f)) team = (e.x / tab).toInt().coerceIn(0, 4)
-        if (e.y in pageY..pageY + context.dp(48f)) page = if (e.x < width / 2f) 0 else 1
+        val a = area()
+        if (a.width > 0 && e.y in tabY..tabY + context.dp(44f)) team = ((e.x - a.left) / tab).toInt().coerceIn(0, 4)
+        if (a.width > 0 && e.y in pageY..pageY + context.dp(48f)) page = if (e.x < a.left + a.width / 2f) 0 else 1
         status(); return true
     }
 
@@ -1053,20 +1252,22 @@ private class TeamBenchView(ctx: Context, private val onStatus: (String) -> Unit
     private fun text(c: Canvas, s: String, x: Float, y: Float, sp: Float) { p.color = Color.WHITE; p.textSize = context.dp(sp); p.textAlign = Paint.Align.CENTER; p.typeface = Ui.BOLD; c.drawText(s, x, y, p) }
 
     override fun onDraw(c: Canvas) {
-        val g = context.dp(6f); val w = width.toFloat()
+        val a = area()
+        if (a.width <= 0f || a.height <= 0f) return
+        val g = context.dp(6f); val w = a.width; val left = a.left
         c.drawColor(tone(0, 0.35f, 0.30f))
-        for (i in 0 until 5) { box(c, i * tab + g / 2, tabY, tab - g, context.dp(44f), if (i == team) tone(0, 0.6f, 0.75f) else 0x55000000); text(c, "Team ${i + 1}", (i + 0.5f) * tab, tabY + context.dp(27f), 12f) }
-        for (i in 0..1) { box(c, i * w / 2 + g, pageY, w / 2 - 2 * g, context.dp(48f), if (i == page) tone(0, 0.6f, 0.75f) else 0x55000000); text(c, if (i == 0) "Team" else "Gear", (i + 0.5f) * w / 2, pageY + context.dp(29f), 14f) }
-        val top = tabY + context.dp(60f); val row = (pageY - top - g) / if (page == 0) 2 else 5
+        for (i in 0 until 5) { box(c, left + i * tab + g / 2, tabY, tab - g, context.dp(44f), if (i == team) tone(0, 0.6f, 0.75f) else 0x55000000); text(c, "Team ${i + 1}", left + (i + 0.5f) * tab, tabY + context.dp(27f), 12f) }
+        for (i in 0..1) { box(c, left + i * w / 2 + g, pageY, w / 2 - 2 * g, context.dp(48f), if (i == page) tone(0, 0.6f, 0.75f) else 0x55000000); text(c, if (i == 0) "Team" else "Gear", left + (i + 0.5f) * w / 2, pageY + context.dp(29f), 14f) }
+        val top = tabY + context.dp(60f); val row = ((pageY - top - g) / if (page == 0) 2 else 5).coerceAtLeast(1f)
         if (page == 0) for (i in 0 until 5) {
             val n = if (i < 2) 2 else 3; val k = if (i < 2) i else i - 2; val cw = w / 3
-            val x = (w - n * cw) / 2 + k * cw + g; val y = top + (if (i < 2) 0f else row)
+            val x = left + (w - n * cw) / 2 + k * cw + g; val y = top + (if (i < 2) 0f else row)
             box(c, x, y, cw - 2 * g, row - 2 * g, tone(i * 40, 0.45f, 0.65f)); text(c, "Lv. ${210 + team * 7 - i * 4}", x + cw / 2 - g, y + row / 2, 15f)
         } else for (r in 0 until 5) for (k in 0 until 6) {
             val cw = w / 6
-            box(c, k * cw + g / 2, top + r * row, cw - g, row - g, tone(k * 50 + r * 20, if (k == 0) 0.3f else 0.5f, 0.6f))
-            text(c, if (k == 0) "H${r + 1}" else "+${team * 3 + r + k}", (k + 0.5f) * cw, top + (r + 0.5f) * row, 12f)
+            box(c, left + k * cw + g / 2, top + r * row, cw - g, row - g, tone(k * 50 + r * 20, if (k == 0) 0.3f else 0.5f, 0.6f))
+            text(c, if (k == 0) "H${r + 1}" else "+${team * 3 + r + k}", left + (k + 0.5f) * cw, top + (r + 0.5f) * row, 12f)
         }
-        text(c, if (page == 0) "Team ${team + 1}" else "Team ${team + 1} gear", w / 2, tabY - context.dp(16f), 20f)
+        text(c, if (page == 0) "Team ${team + 1}" else "Team ${team + 1} gear", left + w / 2, tabY - context.dp(16f), 20f)
     }
 }

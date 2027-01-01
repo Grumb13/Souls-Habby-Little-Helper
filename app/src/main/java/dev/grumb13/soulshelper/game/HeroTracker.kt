@@ -30,6 +30,7 @@ class HeroTracker {
     private var light = 1f
     private var peak = FloatArray(0)
     /** Byttet, der er i gang: de to pladser, hvornår det er set første og sidste gang, og hvor tomme de er blevet igen. */
+    internal var lastPair: Pair<Int, Int>? = null; private set
     private var pairA = -1
     private var pairB = -1
     private var pairFrom = 0L
@@ -53,6 +54,9 @@ class HeroTracker {
     private var allAt = 0L
     private var fewAt = 0L
     private var picked = false
+    // Under PICK: siden hvornår bordet har set tomt ud, og om noget har dækket alle kort på én gang.
+    private var goneAt = 0L
+    private var flash = false
     private val scratch = HeroScanner.Scratch()
 
     /** Ét billede taget til tiden [now] (ms). */
@@ -99,7 +103,8 @@ class HeroTracker {
                 if (moving && now - movedAt > STUCK_MS) reset()
                 else if (!moving && state.swaps > 0 && now - stillAt >= rest()) state = state.copy(phase = Phase.PICK, sure = certain())
             }
-            Phase.PICK -> if (!cover(now) && moving && now - movedAt > LONG_MS) reset()
+            Phase.PICK -> if (goneAt > 0L && now - goneAt >= GONE_MS) reset()
+                else if (!cover(now) && moving && now - movedAt > LONG_MS) reset()
             else -> {}
         }
         return state
@@ -115,9 +120,10 @@ class HeroTracker {
 
     /** Sandt, når dækket er afklaret: kortene ligger der igen, som de gjorde, eller bordet er tomt. */
     private fun uncover(e: FloatArray, now: Long): Boolean {
-        if (e.all { it > 0.8f }) { reset(); return true }
+        if (gone(e)) { if (goneAt == 0L) goneAt = now; if (now - goneAt < GONE_MS) return false; reset(); return true }
+        goneAt = 0L
         if (e.any { abs(it) >= MOVED }) return false
-        peak.fill(0f); pairA = -1
+        peak.fill(0f); pairA = -1; flash = false
         moving = false; stillAt = now; allAt = 0L; fewAt = 0L; picked = false
         state = state.copy(phase = Phase.PICK)
         return true
@@ -157,7 +163,7 @@ class HeroTracker {
         // Kanten kan have været dækket et øjeblik (fx af nedtællingen).
         if (now - findAt >= FIND_MS) {
             findAt = now
-            HeroScanner.find(px, scratch)?.takeIf { it.hero >= 0 }?.let { table = it.table; light = HeroScanner.tableLight(px, it.table); state = State(Phase.LOOK, it.hero); phaseAt = now; return }
+            HeroScanner.find(px, scratch)?.takeIf { it.hero >= 0 }?.let { table = it.table; light = HeroScanner.tableLight(px, it.table); state = State(Phase.LOOK, it.hero); phaseAt = now; back = FloatArray(0); return }
         }
         if (now - phaseAt > FLIP_MS) reset()
     }
@@ -176,10 +182,13 @@ class HeroTracker {
     /** Hvor tom hver plads er: 0 = bagsiden ligger der, 1 = det bare bord. */
     private fun empty(l: FloatArray) = FloatArray(l.size) { (l[it] - back[it]) / maxOf(0.05f, 1f - back[it]) }
 
+    /** Det bare bord på alle pladser. Et lyst vindue over kortene er lysere end bordet. */
+    private fun gone(e: FloatArray) = e.all { it > 0.8f && it < BRIGHT }
+
     private fun begin(now: Long) {
         val sz = table!!.size
-        peak = FloatArray(sz); pairA = -1; from.clear(); to.clear(); mixed = false
-        moving = false; movedAt = 0L; allAt = 0L; fewAt = 0L; picked = false; stillAt = now; beginAt = now; maxGap = 0; frames = 0
+        peak = FloatArray(sz); lastPair = null; pairA = -1; from.clear(); to.clear(); mixed = false
+        moving = false; movedAt = 0L; allAt = 0L; fewAt = 0L; picked = false; goneAt = 0L; flash = false; stillAt = now; beginAt = now; maxGap = 0; frames = 0
         state = state.copy(phase = Phase.SHUFFLE, swaps = 0, sure = true)
     }
 
@@ -191,10 +200,16 @@ class HeroTracker {
             frames++
             if (gap > maxGap) maxGap = gap
         }
-        // Alle kort er væk: runden er slut.
-        if (e.all { it > 0.8f }) { reset(); return }
+        // Alle kort er væk: runden er slut. Er svaret fundet, skal det ses lidt: et enkelt billede kan være et glimt.
+        if (shuffling && e.all { it > 0.8f }) { reset(); return }
+        if (!shuffling && gone(e)) { if (goneAt == 0L) goneAt = now; if (now - goneAt >= GONE_MS) reset(); return }
+        goneAt = 0L
+        // Et bytte tømmer to pladser. Er de alle anderledes på én gang, ligger der noget over kortene.
+        if (!shuffling && e.all { it > FLASH }) flash = true
+        // Er alle spillets bytter set, kan to tomme pladser ikke være et bytte: noget ligger over kortene.
+        val done = state.phase == Phase.PICK && state.swaps == usualSwaps(e.size)
         if (busy) {
-            watch(e, now)
+            if (!done && !flash) watch(e, now)
             if (!moving) movedAt = now
             moving = true
             if (state.phase == Phase.PICK) {
@@ -206,11 +221,13 @@ class HeroTracker {
         } else {
             if (moving) {
                 val (a, b) = top()
-                if (pairA >= 0) swap()
+                if (flash) { if (pairA >= 0 || (!done && e.size == 3)) { pairA = -1; state = state.copy(sure = false) } }
+                else if (done && peak[b] >= SWAPPED) state = state.copy(sure = false)
+                else if (pairA >= 0) swap()
                 else if (peak[b] >= SWAPPED) { mixed = true; pairA = a; pairB = b; pairFrom = movedAt; pairTo = now; swap() }   // aldrig set tomme samtidig
                 else if (!shuffling && (peak[a] >= SWAPPED || now - movedAt >= PICK_MS)) { reset(); return }   // spilleren vendte et kort
                 else if (shuffling && peak[a] >= SWAPPED) mixed = true
-                peak.fill(0f); moving = false; stillAt = now
+                peak.fill(0f); moving = false; stillAt = now; flash = false
             }
             allAt = 0L; fewAt = 0L; picked = false
             if (shuffling && state.swaps > 0 && now - stillAt >= rest()) state = state.copy(phase = Phase.PICK, sure = certain())
@@ -246,6 +263,7 @@ class HeroTracker {
 
     private fun swap() {
         val a = pairA; val b = pairB; val s = state.slot
+        lastPair = minOf(a, b) to maxOf(a, b)
         from += pairFrom; to += pairTo; pairA = -1
         state = state.copy(phase = Phase.SHUFFLE, slot = if (s == a) b else if (s == b) a else s, swaps = state.swaps + 1)
     }
@@ -265,18 +283,23 @@ class HeroTracker {
     /** Så længe skal kortene ligge stille før svaret. Er alle spillets bytter set, og er de sikre, kan svaret komme før. */
     private fun rest() = if (state.swaps == usualSwaps(table!!.size) && certain()) QUICK_MS else END_MS
 
-    private fun reset() { state = State(Phase.SEEK); table = null; moving = false; movedAt = 0L; findAt = -FIND_MS; candidate = -1 }
+    private fun reset() { lastPair = null; state = State(Phase.SEEK); table = null; moving = false; movedAt = 0L; findAt = -FIND_MS; candidate = -1 }
 
     companion object {
         private const val MOVED = 0.09f
         private const val SWAPPED = 0.20f
         private const val MIXED = 0.35f
         private const val REBOUND = 0.15f
+        /** Er alle pladser mindst så anderledes i samme billede, er det ikke et bytte. */
+        private const val FLASH = 0.35f
+        /** Så meget lysere end bordet er et vindue, der ligger over kortene. */
+        private const val BRIGHT = 1.3f
+        private const val GONE_MS = 100L
         private const val FIND_MS = 100L
         /** Kommer billederne så tæt, er der altid et af hvert bytte. Må ikke hæves: 65 ms skjulte et helt bytte i en rigtig optagelse. */
         private const val GAP_MS = 50L
         /** Antal bytter i en runde, målt i en rigtig optagelse: to runder af hver slags. 0: ukendt. */
-        private fun usualSwaps(cards: Int) = when (cards) { 3 -> 9; 4 -> 12; 6 -> 15; else -> 0 }
+        internal fun usualSwaps(cards: Int) = when (cards) { 3 -> 9; 4 -> 12; 6 -> 15; else -> 0 }
         private const val BACK_MS = 60L
         private const val END_MS = 500L
         private const val QUICK_MS = 200L

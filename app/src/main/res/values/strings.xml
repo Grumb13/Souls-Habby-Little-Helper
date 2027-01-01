@@ -3,4 +3,10 @@
     <string name="app_name">Souls Helper</string>
     <string name="service_label">Souls Helper</string>
     <string name="service_description">Shows the Souls Helper bubble over the game. It takes screenshots of the game to read the board and draws hints on top. Screenshot saves a picture on this phone when you ask for it. It never taps or plays for you.</string>
+    <string name="practice_pet_pairs">%1$d/6 pairs remembered · equal numbers match</string>
+    <string name="practice_mimic_key">%1$s\nWhite: Mimic · Gold: bomb · Violet: fence · Blue: %2$s</string>
+    <plurals name="practice_mimic_hops">
+        <item quantity="one">%1$d possible next hop</item>
+        <item quantity="other">%1$d possible next hops</item>
+    </plurals>
 </resources>

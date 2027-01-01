@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
@@ -71,6 +72,9 @@ class CollagePreview(ctx: Context, private val state: CollageState, private val 
 
     private fun measure() = CollageRenderer.layout(state, look, 300f) { s -> picture(s)?.let { it.width to it.height } }
 
+    /** Samme valg og zoom, men nye miniaturebilleder (målene kan have ændret sig). */
+    fun picturesChanged() { layout = measure(); hold(); requestLayout(); invalidate() }
+
     fun update() { look = style(); layout = measure(); zoom = 1f; hold(); requestLayout() }
 
     /** Skærmpunkter pr. enhed i collagen. */
@@ -99,6 +103,7 @@ class CollagePreview(ctx: Context, private val state: CollageState, private val 
 
     override fun performClick(): Boolean { super.performClick(); return true }
 
+    @SuppressLint("ClickableViewAccessibility")   // performClick kaldes fra onSingleTapUp
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (zoom > 1f || e.pointerCount > 1) parent.requestDisallowInterceptTouchEvent(true)
         pinch.onTouchEvent(e)
@@ -164,9 +169,11 @@ class CollageDrag(private val host: FrameLayout, private val active: (Boolean) -
     }
 
     private fun over(x: Float, y: Float, key: Any): Spot? {
+        // Kun den del, der kan ses: et felt rullet ud af listen ligger ellers usynligt under knapperne.
         val hit = spots.firstOrNull { s ->
-            val p = IntArray(2).also { s.view.getLocationOnScreen(it) }
-            x >= p[0] && x < p[0] + s.view.width && y >= p[1] && y < p[1] + s.view.height
+            val r = Rect(); val on = IntArray(2); val at = IntArray(2)
+            s.view.getLocationOnScreen(on); s.view.getLocationInWindow(at)
+            s.view.getGlobalVisibleRect(r) && r.contains(x.toInt() - on[0] + at[0], y.toInt() - on[1] + at[1])
         } ?: return null
         // Et hold kan slippes hvor som helst på et andet hold; et billede kun på et billedfelt.
         return if (key is Int) spots.firstOrNull { it.key == hit.team } else hit.takeIf { it.key is Slot }

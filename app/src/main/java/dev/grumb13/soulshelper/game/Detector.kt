@@ -49,22 +49,35 @@ object Detector {
     fun read(px: Pixels, g: BoardGrid): Result {
         var mask = 0; var preview = 0
         val half = (g.tileSize * 0.3f).toInt()
+        val hl = g.refX(HOLD_L); val ht = g.refY(HOLD_T); val hr = g.refX(HOLD_R); val hb = g.refY(HOLD_B)
+        val fast = if (Native.on) fast(px, g, half) else null
         for (r in 0 until Board.N) for (c in 0 until Board.N) {
             val x = g.cx(c).toInt()
             val y = g.cy(r).toInt()
-            when (classify(px, x - half, y - half, x + half, y + half)) {
+            when (if (fast != null) fast[r * Board.N + c] else classify(px, x - half, y - half, x + half, y + half)) {
                 2 -> preview = preview or Board.bit(r, c)
                 1 -> mask = mask or Board.bit(r, c)
                 else -> {}
             }
         }
-        val cur = readShape(px, g.refX(CUR_L), g.refY(CUR_T), g.refX(CUR_R), g.refY(CUR_B))
+        val cur = if (fast != null) Shape.entries.getOrNull(fast[25]) else readShape(px, g.refX(CUR_L), g.refY(CUR_T), g.refX(CUR_R), g.refY(CUR_B))
         // Når en aktuel blok ses i bakken, er ingen forhåndsvisning åben: et meget grønt vendt ikon er stadig vendt (mask).
         if (cur != null && preview != 0) { mask = mask or preview; preview = 0 }
-        val hl = g.refX(HOLD_L); val ht = g.refY(HOLD_T); val hr = g.refX(HOLD_R); val hb = g.refY(HOLD_B)
-        val hold = readShape(px, hl, ht, hr, hb, inset = 0.12f)
-        val unknown = hold == null && tealFraction(px, hl, ht, hr, hb, 0.12f) >= HOLD_FILLED
+        val hold = if (fast != null) Shape.entries.getOrNull(fast[26]) else readShape(px, hl, ht, hr, hb, inset = 0.12f)
+        val unknown = if (fast != null) fast[27] != 0 else hold == null && tealFraction(px, hl, ht, hr, hb, 0.12f) >= HOLD_FILLED
         return Result(mask, cur, hold, unknown, preview)
+    }
+
+    /** Alle pixelløkkerne i ét kald: 25 felter, aktuel form, form i Hold og ukendt Hold (lucky.rs). Null: afvist. */
+    private fun fast(px: Pixels, g: BoardGrid, half: Int): IntArray? {
+        val tiles = IntArray(4 * Board.CELLS) { i ->
+            val t = i / 4
+            val at = if (i % 2 == 0) g.cx(t % Board.N) else g.cy(t / Board.N)
+            at.toInt() + if (i % 4 < 2) -half else half
+        }
+        val trays = floatArrayOf(g.refX(CUR_L), g.refY(CUR_T), g.refX(CUR_R), g.refY(CUR_B), 0f, g.refX(HOLD_L), g.refY(HOLD_T), g.refX(HOLD_R), g.refY(HOLD_B), 0.12f)
+        val out = IntArray(28)
+        return out.takeIf { Native.luckyRead(px.argb, px.width, px.height, tiles, trays, out) }
     }
 
     /** Andel blokfarvede pixels i boksen (med [inset] ind fra kanten). */

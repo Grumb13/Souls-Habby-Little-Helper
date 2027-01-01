@@ -81,6 +81,18 @@ object SweetGift {
         fun sameAxes(other: Board): Boolean =
             isGolden == other.isGolden && rowGroups == other.rowGroups && colGroups == other.colGroups
 
+        /** Sammenlign et ubekræftet bytte med planen uden at bruge et bytte. Et guld-guld-bytte
+         * ændrer kun billedernes rækkefølge. Uden aflæste billeder bruges alene felttyperne. */
+        fun preview(now: Board, swap: Swap?, cells: List<Int>?, at: List<Int>?): Preview {
+            val shifted = at != null && cells != null && at != cells
+            if (!shifted && gates == now.gates && golds == now.golds) return Preview.UNCHANGED
+            if (swap == null) return Preview.OTHER
+            val expected = withSwap(swap.from, swap.to)
+            if (expected.gates != now.gates || expected.golds != now.golds) return Preview.OTHER
+            if (at != null && at != cells?.map { moved(it, swap.from, swap.to) }) return Preview.OTHER
+            return Preview.MATCH
+        }
+
         /** Nyt bræt efter ombytning af felt [a] og [b]. */
         fun withSwap(a: Int, b: Int): Board = copy(
             gates = swapBits(gates, a, b),
@@ -90,6 +102,8 @@ object SweetGift {
 
     /** Ét konkret bytte mellem felt [from] (vigtigste felt der flyttes) og [to] (målplads). */
     data class Swap(val from: Int, val to: Int)
+
+    enum class Preview { UNCHANGED, MATCH, OTHER }
 
     /**
      * Optimal bytteplan for et bræt.
@@ -105,6 +119,9 @@ object SweetGift {
         val goldBefore: Double,
         val goldAfter: Double,
         val hotMask: Long,
+        /** Chancen for favoritten før og efter; null uden favorit. */
+        val pickBefore: Double? = null,
+        val pickAfter: Double? = null,
     ) {
         val nextSwap: Swap? get() = swaps.firstOrNull()
         val ready: Boolean get() = swaps.isEmpty()
@@ -166,13 +183,16 @@ object SweetGift {
      * Finder eksakt optimal bytteplan på 0..[maxSwaps] bytter (< 1 ms, nul heap-allokering i søgningen).
      * Skifter automatisk til [Goal.GOLD_ITEMS], når brættet er et Golden Board eller ikke har nogen Gates.
      * [allowCrossAxis] styrer, om bytter må gå frit over hele 6×6-brættet (standard) eller kun inden for samme række/kolonne.
+     * [favorite] er guldfeltet med den præmie, spilleren helst vil have (-1 = ingen). Dens chance går forud for alt andet.
      */
     fun solve(
         board: Board,
         maxSwaps: Int = MAX_SWAPS,
         goal: Goal = Goal.GOLDEN_GATE,
         allowCrossAxis: Boolean = true,
+        favorite: Int = -1,
     ): Plan {
+        require(favorite == -1 || favorite in 0 until CELLS && board.golds and bit(favorite) != 0L) { "Favoritten skal ligge på et guldfelt" }
         val effectiveGoal = if (board.isGolden || board.gates == 0L) Goal.GOLD_ITEMS else goal
         val rg = board.rowGroups
         val cg = board.colGroups
@@ -186,80 +206,27 @@ object SweetGift {
         val gold0 = goldScore36(rc, cc, y0)
         val budget = if (board.bar == BarState.LOCKED) 0 else maxSwaps.coerceIn(0, MAX_SWAPS)
 
-        fun evalKey(gates: Long, golds: Long, swapsUsed: Int): Long {
-            val ga = gateScore36(rg, cg, rc, cc, gates)
-            val go = goldScore36(rc, cc, golds)
-            val sp = goldSpread36(rg, cg, rc, cc, golds)
-            val primary = if (effectiveGoal == Goal.GOLDEN_GATE) ga else go
-            val secondary = if (effectiveGoal == Goal.GOLDEN_GATE) go else ga
-            // Prioritet: 1) primær EV/chance, 2) sekundær EV/chance, 3) færrest bytter, 4) størst gold-spredning.
-            return (primary.toLong() shl 32) or
-                (secondary.toLong() shl 20) or
-                ((MAX_SWAPS - swapsUsed).toLong() shl 12) or
-                sp.toLong()
+        // Begge motorer leverer [antal, fra1, til1, fra2, til2]. Afspil kun vinderplanen,
+        // så favorit, visningsrækkefølge og slutscore altid beregnes på samme måde.
+        val moves = IntArray(1 + 2 * MAX_SWAPS)
+        if (budget > 0) {
+            val solved = Native.on && Native.sweet(
+                (rg + cg).toIntArray(), g0, y0, favorite, effectiveGoal == Goal.GOLD_ITEMS,
+                budget, allowCrossAxis, moves
+            ) == 1
+            if (!solved) search(board, favorite, effectiveGoal, budget, allowCrossAxis, moves)
         }
-
-        // 0 bytter (udgangspunkt)
-        var bestKey = evalKey(g0, y0, 0)
-        var bestMidKey = bestKey
-        var bestCount = 0
-        var bestA1 = -1; var bestB1 = -1
-        var bestA2 = -1; var bestB2 = -1
-        var bestG = g0; var bestY = y0
-
-        if (budget >= 1) {
-            val s1A = IntArray(MAX_PAIR_SWAPS)
-            val s1B = IntArray(MAX_PAIR_SWAPS)
-            val n1 = collectSwaps(g0, y0, allowCrossAxis, s1A, s1B)
-
-            // 1 bytte
-            for (k in 0 until n1) {
-                val a = s1A[k]; val b = s1B[k]
-                val g1 = swapBits(g0, a, b)
-                val y1 = swapBits(y0, a, b)
-                val key1 = evalKey(g1, y1, 1)
-                if (key1 > bestKey) {
-                    bestKey = key1; bestMidKey = key1
-                    bestCount = 1; bestA1 = a; bestB1 = b; bestA2 = -1; bestB2 = -1
-                    bestG = g1; bestY = y1
-                }
-            }
-
-            // 2 bytter (pruner symmetri? Vi tillader begge rækkefølger så bestMidKey altid sætter stærkeste 1. bytte først!)
-            if (budget >= 2) {
-                val s2A = IntArray(MAX_PAIR_SWAPS)
-                val s2B = IntArray(MAX_PAIR_SWAPS)
-                for (k1 in 0 until n1) {
-                    val a1 = s1A[k1]; val b1 = s1B[k1]
-                    val g1 = swapBits(g0, a1, b1)
-                    val y1 = swapBits(y0, a1, b1)
-                    val midKey = evalKey(g1, y1, 1)
-                    val n2 = collectSwaps(g1, y1, allowCrossAxis, s2A, s2B)
-                    for (k2 in 0 until n2) {
-                        val a2 = s2A[k2]; val b2 = s2B[k2]
-                        if (a2 == a1 && b2 == b1) continue
-                        val g2 = swapBits(g1, a2, b2)
-                        val y2 = swapBits(y1, a2, b2)
-                        val key2 = evalKey(g2, y2, 2)
-                        if (key2 > bestKey || (key2 == bestKey && bestCount == 2 && midKey > bestMidKey)) {
-                            bestKey = key2; bestMidKey = midKey
-                            bestCount = 2; bestA1 = a1; bestB1 = b1; bestA2 = a2; bestB2 = b2
-                            bestG = g2; bestY = y2
-                        }
-                    }
-                }
-            }
-        }
-
-        val swaps = when (bestCount) {
-            1 -> listOf(orientSwap(bestA1, bestB1, g0, y0))
-            2 -> {
-                val first = orientSwap(bestA1, bestB1, g0, y0)
-                val g1 = swapBits(g0, bestA1, bestB1)
-                val y1 = swapBits(y0, bestA1, bestB1)
-                listOf(first, orientSwap(bestA2, bestB2, g1, y1))
-            }
-            else -> emptyList()
+        var bestG = g0
+        var bestY = y0
+        var bestF = favorite
+        val swaps = List(moves[0]) { i ->
+            val from = moves[2 * i + 1]
+            val to = moves[2 * i + 2]
+            val swap = orientSwap(from, to, bestG, bestY, bestF)
+            bestG = swapBits(bestG, from, to)
+            bestY = swapBits(bestY, from, to)
+            bestF = moved(bestF, from, to)
+            swap
         }
 
         return Plan(
@@ -270,14 +237,84 @@ object SweetGift {
             goldBefore = gold0 / 36.0,
             goldAfter = goldScore36(rc, cc, bestY) / 36.0,
             hotMask = hot,
+            pickBefore = if (favorite < 0) null else board.cellProb(favorite),
+            pickAfter = if (bestF < 0) null else board.cellProb(bestF),
         )
+    }
+
+    private fun Board.evalKey(effectiveGoal: Goal, gates: Long, golds: Long, fav: Int, swapsUsed: Int): Long {
+        val ga = gateScore36(rowGroups, colGroups, rowCounts, colCounts, gates)
+        val go = goldScore36(rowCounts, colCounts, golds)
+        val sp = goldSpread36(rowGroups, colGroups, rowCounts, colCounts, golds)
+        val primary = if (effectiveGoal == Goal.GOLDEN_GATE) ga else go
+        val secondary = if (effectiveGoal == Goal.GOLDEN_GATE) go else ga
+        val pick = if (fav < 0) 0 else cellWeight(fav)
+        // Favoritten først. Derefter: 1) primær EV/chance, 2) sekundær EV/chance, 3) færrest bytter, 4) størst gold-spredning.
+        return (pick.toLong() shl 48) or
+            (primary.toLong() shl 32) or
+            (secondary.toLong() shl 20) or
+            ((MAX_SWAPS - swapsUsed).toLong() shl 12) or
+            sp.toLong()
+    }
+
+    /** Kotlin-reserven følger Rusts søgerækkefølge, også når flere planer har samme værdi. */
+    private fun search(board: Board, favorite: Int, effectiveGoal: Goal, budget: Int, allowCrossAxis: Boolean, out: IntArray) {
+        val g0 = board.gates
+        val y0 = board.golds
+        out[0] = 0
+
+        // 0 bytter (udgangspunkt)
+        var bestKey = board.evalKey(effectiveGoal, g0, y0, favorite, 0)
+        var bestMidKey = bestKey
+        val s1A = IntArray(MAX_PAIR_SWAPS)
+        val s1B = IntArray(MAX_PAIR_SWAPS)
+        val n1 = collectSwaps(g0, y0, favorite, allowCrossAxis, s1A, s1B)
+
+        // 1 bytte
+        for (k in 0 until n1) {
+            val a = s1A[k]; val b = s1B[k]
+            val g1 = swapBits(g0, a, b)
+            val y1 = swapBits(y0, a, b)
+            val f1 = moved(favorite, a, b)
+            val key1 = board.evalKey(effectiveGoal, g1, y1, f1, 1)
+            if (key1 > bestKey) {
+                bestKey = key1; bestMidKey = key1
+                out[0] = 1; out[1] = a; out[2] = b
+            }
+        }
+
+        // Prøv begge rækkefølger, så den bedste mellemstilling vinder ved pointlighed.
+        if (budget >= 2) {
+            val s2A = IntArray(MAX_PAIR_SWAPS)
+            val s2B = IntArray(MAX_PAIR_SWAPS)
+            for (k1 in 0 until n1) {
+                val a1 = s1A[k1]; val b1 = s1B[k1]
+                val g1 = swapBits(g0, a1, b1)
+                val y1 = swapBits(y0, a1, b1)
+                val f1 = moved(favorite, a1, b1)
+                val midKey = board.evalKey(effectiveGoal, g1, y1, f1, 1)
+                val n2 = collectSwaps(g1, y1, f1, allowCrossAxis, s2A, s2B)
+                for (k2 in 0 until n2) {
+                    val a2 = s2A[k2]; val b2 = s2B[k2]
+                    if (a2 == a1 && b2 == b1) continue
+                    val g2 = swapBits(g1, a2, b2)
+                    val y2 = swapBits(y1, a2, b2)
+                    val f2 = moved(f1, a2, b2)
+                    val key2 = board.evalKey(effectiveGoal, g2, y2, f2, 2)
+                    if (key2 > bestKey || (key2 == bestKey && out[0] == 2 && midKey > bestMidKey)) {
+                        bestKey = key2; bestMidKey = midKey
+                        out[0] = 2; out[1] = a1; out[2] = b1; out[3] = a2; out[4] = b2
+                    }
+                }
+            }
+        }
     }
 
     /**
      * Samler alle meningsfulde bytter (a < b), hvor mindst ét af felterne er GATE eller GOLD,
-     * og de to felter ikke har samme type (at bytte to ens typer ændrer intet).
+     * og de to felter ikke har samme type (at bytte to ens typer ændrer intet). Favoritten [fav] er sin egen type.
      */
-    private fun collectSwaps(gates: Long, golds: Long, allowCrossAxis: Boolean, outA: IntArray, outB: IntArray): Int {
+    private fun collectSwaps(gates: Long, golds: Long, fav: Int, allowCrossAxis: Boolean, outA: IntArray, outB: IntArray): Int {
         val important = gates or golds
         var n = 0
         var m = important
@@ -286,11 +323,11 @@ object SweetGift {
             m = m and (m - 1)
             val ri = i / N
             val ci = i % N
-            val typeI = tileType(gates, golds, i)
+            val typeI = tileType(gates, golds, i, fav)
             for (j in 0 until CELLS) {
                 if (j == i) continue
                 if (!allowCrossAxis && (j / N != ri && j % N != ci)) continue
-                val typeJ = tileType(gates, golds, j)
+                val typeJ = tileType(gates, golds, j, fav)
                 if (typeJ == typeI) continue
                 // Undgå dubletter når begge er vigtige (GATE <-> GOLD): kun medtag i < j.
                 if (typeJ != 0 && j < i) continue
@@ -302,24 +339,75 @@ object SweetGift {
         return n
     }
 
-    private fun tileType(gates: Long, golds: Long, i: Int): Int {
+    private fun tileType(gates: Long, golds: Long, i: Int, fav: Int): Int {
         val b = bit(i)
         return when {
+            i == fav -> 3
             (gates and b) != 0L -> 2
             (golds and b) != 0L -> 1
             else -> 0
         }
     }
 
-    /** Lægger det vigtigste felt (GATE > GOLD > NORMAL) som [Swap.from], så pilen peger fra præmie til målfelt. */
-    private fun orientSwap(a: Int, b: Int, gates: Long, golds: Long): Swap =
-        if (tileType(gates, golds, a) >= tileType(gates, golds, b)) Swap(a, b) else Swap(b, a)
+    /** Lægger det vigtigste felt (favorit > GATE > GOLD > NORMAL) som [Swap.from], så pilen peger fra præmie til målfelt. */
+    private fun orientSwap(a: Int, b: Int, gates: Long, golds: Long, fav: Int): Swap =
+        if (tileType(gates, golds, a, fav) >= tileType(gates, golds, b, fav)) Swap(a, b) else Swap(b, a)
+
+    /** Hvor felt [i] ligger efter byttet af [a] og [b]. */
+    fun moved(i: Int, a: Int, b: Int): Int = if (i == a) b else if (i == b) a else i
 
     private fun swapBits(mask: Long, a: Int, b: Int): Long {
         val ba = (mask ushr a) and 1L
         val bb = (mask ushr b) and 1L
         if (ba == bb) return mask
         return mask xor (1L shl a) xor (1L shl b)
+    }
+}
+
+/**
+ * De fire guldpræmier på et Golden Board: billedet, spilleren vælger på, og hvor de ligger nu. Appen kender ikke
+ * heltene ved navn. Den følger kun de fire billeder i denne ene runde, så nye helte kræver ingen opdatering.
+ */
+class SweetHeroes(val size: Int, val pics: List<IntArray>, private val prints: List<IntArray>, cells: List<Int>) {
+    /** Feltet, hvert billede ligger på, i samme rækkefølge som [pics]. */
+    var cells = cells
+        private set
+    /** Det valgte billede, eller -1 for Any. */
+    var pick = -1
+        private set
+    /** Har spilleren svaret? */
+    var asked = false
+        private set
+
+    val pickCell get() = if (pick < 0) -1 else cells[pick]
+
+    fun choose(i: Int) { require(i in -1 until pics.size); pick = i; asked = true }
+    fun askAgain() { asked = false }
+    fun moveTo(at: List<Int>) { require(at.size == pics.size); cells = at }
+
+    /**
+     * Hvor de samme fire billeder ligger i [now], eller null når det er andre billeder. Alle måder at parre dem på prøves
+     * samlet, så et skær over ét billede ikke kan bytte om på dem. Ligner to hinanden, regnes de for at ligge stille.
+     */
+    fun locate(now: SweetHeroes): List<Int>? {
+        val n = prints.size
+        if (now.prints.size != n) return null
+        val cost = Array(n) { a -> FloatArray(n) { b -> dist(prints[a], now.prints[b]) + if (cells[a] == now.cells[b]) 0f else MOVE } }
+        var best = Float.MAX_VALUE; var at: List<Int>? = null
+        val order = IntArray(n)
+        fun go(a: Int, used: Int, sum: Float) {
+            if (sum >= best) return
+            if (a == n) { best = sum; at = order.map { now.cells[it] }; return }
+            for (b in 0 until n) if (used and (1 shl b) == 0) { order[a] = b; go(a + 1, used or (1 shl b), sum + cost[a][b]) }
+        }
+        go(0, 0, 0f)
+        return at?.takeIf { best / n <= SAME }
+    }
+
+    companion object {
+        private const val MOVE = 2f
+        private const val SAME = 30f
+        internal fun dist(a: IntArray, b: IntArray): Float { var s = 0; for (i in a.indices) s += kotlin.math.abs(a[i] - b[i]); return s.toFloat() / a.size }
     }
 }
 
@@ -340,6 +428,10 @@ class SweetGiftTracker {
     /** Er [swapsLeft] set på skærmen i denne runde? Startes der midt i et bytte, er tallet skjult, og så er det kun et gæt. */
     var counted = false
         private set
+    /** Brættet og antallet af bytter, planen gælder for. Huskes her, så en pause midt i et bytte ikke gør det ugemte bræt til udgangspunktet. */
+    var planned: Pair<SweetGift.Board, Int>? = null
+    /** Præmierne på det aktuelle Golden Board og spillerens valg. Huskes her, så valget overlever en pause. */
+    var heroes: SweetHeroes? = null
     private var lastBoard: SweetGift.Board? = null
     private var committedGates: Long = 0L
     private var committedGolds: Long = 0L
@@ -349,7 +441,7 @@ class SweetGiftTracker {
     private var lastRead: Int? = null
 
     fun reset() {
-        lastRead = null
+        lastRead = null; planned = null; heroes = null
         counted = false
         swapsLeft = SweetGift.MAX_SWAPS
         lastBoard = null
@@ -375,8 +467,11 @@ class SweetGiftTracker {
         return swapsLeft
     }
 
-    /** Opdaterer tilstand ud fra nyt bekræftet bræt og returnerer estimerede resterende bytter (0..2). */
-    fun update(board: SweetGift.Board): Int {
+    /**
+     * Opdaterer tilstand ud fra nyt bekræftet bræt og returnerer estimerede resterende bytter (0..2).
+     * [shifted]: to guldpræmier har byttet plads. Det er også et bytte, selv om brættet ser ens ud.
+     */
+    fun update(board: SweetGift.Board, shifted: Boolean = false): Int {
         val prev = lastBoard
         if (prev == null || !board.sameAxes(prev)) counted = false
         if (board.swapsLeft != null || board.bar == SweetGift.BarState.LOCKED) counted = true
@@ -396,7 +491,7 @@ class SweetGiftTracker {
         } else if (board.bar == SweetGift.BarState.CAN_SWAP) {
             // Tæl kun et bytte når brættet faktisk er ændret i forhold til sidst bekræftede CAN_SWAP-tilstand
             // (så EDITING -> Cancel tilbage til samme bræt aldrig brænder et bytte).
-            if (board.gates != committedGates || board.golds != committedGolds) {
+            if (shifted || board.gates != committedGates || board.golds != committedGolds) {
                 swapsLeft = (swapsLeft - 1).coerceAtLeast(1)
                 committedGates = board.gates
                 committedGolds = board.golds

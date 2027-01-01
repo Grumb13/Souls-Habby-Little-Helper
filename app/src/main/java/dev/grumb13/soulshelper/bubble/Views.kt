@@ -5,6 +5,7 @@ import dev.grumb13.soulshelper.game.Bingo
 import android.graphics.PointF
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -16,6 +17,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import dev.grumb13.soulshelper.Event
@@ -61,6 +63,7 @@ class BubbleView(ctx: Context) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var phase = 0f
     private var anim: ValueAnimator? = null
+    private val noBack = android.graphics.Rect()
     private var gradW = -1; private var gradH = -1; private var gradR = -1f
     private var fillGrad: LinearGradient? = null
     private var idleGrad: RadialGradient? = null
@@ -73,7 +76,9 @@ class BubbleView(ctx: Context) : View(ctx) {
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         // Undgå at Androids kant-tilbage-gestus fanger fingeren, når brugeren trækker i boblen.
-        if (width > 0 && height > 0) systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, width, height))
+        if (width == 0 || height == 0 || (noBack.width() == width && noBack.height() == height)) return
+        noBack.set(0, 0, width, height)
+        systemGestureExclusionRects = listOf(noBack)
     }
 
     private fun syncAnim() {
@@ -503,23 +508,30 @@ class HintCard(ctx: Context) : LinearLayout(ctx) {
     private val big = Ui.text(ctx, "", 14f, Ui.ON, Ui.BOLD)
     private val sub = Ui.text(ctx, "", 12f, Ui.MUTED)
     private val right = FrameLayout(ctx)
+    private val picks = Ui.horizontal(ctx)
     private var spinning = false
 
     init {
-        orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        orientation = VERTICAL; gravity = Gravity.CENTER_VERTICAL
         minimumHeight = ctx.dp(56)
         setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8))
-        addView(tile, LayoutParams(ctx.dp(36), ctx.dp(36)))
+        val row = Ui.horizontal(ctx)
+        row.addView(tile, LayoutParams(ctx.dp(36), ctx.dp(36)))
         val col = Ui.vertical(ctx)
         col.addView(small); col.addView(big, Ui.lp().apply { topMargin = ctx.dp(2) }); col.addView(sub, Ui.lp().apply { topMargin = ctx.dp(1) })
-        addView(col, Ui.lp(0, -2, 1f).apply { marginStart = ctx.dp(10); marginEnd = ctx.dp(8) })
-        addView(right, Ui.lp(-2, -2))
+        row.addView(col, Ui.lp(0, -2, 1f).apply { marginStart = ctx.dp(10); marginEnd = ctx.dp(8) })
+        row.addView(right, Ui.lp(-2, -2))
+        addView(row, Ui.lp())
+        addView(picks, Ui.lp().apply { topMargin = ctx.dp(8) })
         elevation = ctx.dp(6f)
     }
 
-    /** [kind]: "spin", "ok", "err", "shape". [action] vises som knap til højre, [gain] som "+N". */
+    /** Billeder at vælge imellem under teksten, og en knap for "ligegyldigt". [onPick] får billedets nummer eller -1. */
+    class Picks(val pics: List<Bitmap>, val selected: Int, val onPick: (Int) -> Unit)
+
+    /** [kind]: "spin", "ok", "err", "shape". [action] vises som knap til højre, [gain] som "+N", [picture] i stedet for ikonet. */
     fun show(kind: String, label: String, title: String, subtitle: String?, shape: Shape? = null, gain: Int? = null,
-             action: String? = null, onAction: (() -> Unit)? = null, onClose: (() -> Unit)? = null) {
+             action: String? = null, onAction: (() -> Unit)? = null, picture: Bitmap? = null, choose: Picks? = null, onClose: (() -> Unit)? = null) {
         val err = kind == "err"
         background = Ui.rounded(context, Ui.PANEL, 18f, if (err) 0x73FF7A8A else Ui.LINE)
         // Hjulet får lov at køre videre, når kun teksten skifter.
@@ -527,13 +539,15 @@ class HintCard(ctx: Context) : LinearLayout(ctx) {
             tile.removeAllViews()
             tile.background = if (err) Ui.rounded(context, 0x29FF7A8A, 11f) else Ui.gradient(context, 11f)
             val inner: View = when {
+                picture != null -> photo(picture)
                 kind == "spin" -> Spinner(context)
                 err -> Ui.icon(context, R.drawable.ic_alert, Ui.RED, 22)
                 kind == "shape" && shape != null -> MiniShape(context, shape)
                 kind == "shape" -> Ui.icon(context, R.drawable.ic_lucky, Color.WHITE, 20)
                 else -> Ui.icon(context, R.drawable.ic_check, Color.WHITE, 18)
             }
-            tile.addView(inner, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            val side = if (picture != null) -1 else -2
+            tile.addView(inner, FrameLayout.LayoutParams(side, side, Gravity.CENTER))
         }
         spinning = kind == "spin"
         small.text = label.uppercase()
@@ -552,7 +566,25 @@ class HintCard(ctx: Context) : LinearLayout(ctx) {
             })
             gain != null -> right.addView(GainText(context, "+$gain"))
         }
+        picks.removeAllViews()
+        picks.visibility = if (choose == null) View.GONE else View.VISIBLE
+        choose?.let { ch ->
+            fun add(v: View, i: Int, name: String) {
+                v.contentDescription = name; v.isSelected = i == ch.selected
+                picks.addView(v, Ui.lp(0, context.dp(56), 1f).apply { if (i != 0) marginStart = context.dp(6) })
+            }
+            ch.pics.forEachIndexed { i, b ->
+                add(photo(b).apply {
+                    val q = context.dp(4); setPadding(q, q, q, q)
+                    background = Ui.rounded(context, 0x12FFFFFF, 11f, if (i == ch.selected) Ui.CYAN else Ui.LINE)
+                    isFocusable = true; setOnClickListener { ch.onPick(i) }
+                }, i, "Reward ${i + 1}")
+            }
+            add(Ui.button(context, "Any", "sec", small = true) { ch.onPick(-1) }.apply { setPadding(0, 0, 0, 0) }, -1, "Any")
+        }
     }
+
+    private fun photo(b: Bitmap) = ImageView(context).apply { setImageBitmap(b); scaleType = ImageView.ScaleType.FIT_CENTER }
 
     private class Spinner(ctx: Context) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = ctx.dp(2.5f) }
@@ -588,9 +620,9 @@ class HintCard(ctx: Context) : LinearLayout(ctx) {
 
     private class GainText(ctx: Context, s: String) : TextView(ctx) {
         init { text = s; textSize = 15f; typeface = Ui.HEAVY; setPadding(ctx.dp(4), 0, ctx.dp(4), 0) }
-        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-            super.onLayout(changed, l, t, r, b)
-            paint.shader = LinearGradient(0f, 0f, width.toFloat(), 0f, Ui.GRAD, null, Shader.TileMode.CLAMP)
+        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+            super.onSizeChanged(w, h, ow, oh)
+            paint.shader = LinearGradient(0f, 0f, w.toFloat(), 0f, Ui.GRAD, null, Shader.TileMode.CLAMP)
         }
     }
 }

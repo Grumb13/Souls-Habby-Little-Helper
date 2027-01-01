@@ -51,7 +51,9 @@ All 6 event tools run on your phone. Their logic was tested in **70,000+ simulat
 
 ## Install
 
-Requires **Android 11 or newer**.
+Requires **Android 11 or newer** and a 64-bit Android system (arm64-v8a or x86_64).
+
+Use **Practice** to try a tool without opening the game. On a Sweet Gift Golden Board, tap a hero picture to prioritise that hero, or choose **Any** for overall gold rewards. **Change** lets you pick again while swaps remain.
 
 1. Download and install the latest APK from [Releases](../../releases).
 2. Open the app → **Settings** → enable the **Accessibility Service**.
@@ -62,7 +64,7 @@ Requires **Android 11 or newer**.
 
 ## Build & Test
 
-Built with **plain Android SDK (no AndroidX)**, Kotlin, and Gradle.
+Built with **plain Android SDK (no AndroidX)**, Kotlin, Rust and Gradle. Use JDK 21, SDK 37 and Android NDK 28.2.13676358. With stable Rust installed, run `rustup target add aarch64-linux-android x86_64-linux-android`. Alternatively, add `-PnoRust` to Gradle for a Kotlin-only build without Rust or the NDK.
 
 ```sh
 ./gradlew assembleDebug testDebugUnitTest

@@ -23,6 +23,9 @@ class CollageState(teams: Int = MAX_TEAMS, gear: Boolean = true, shots: Map<Slot
     val pages get() = if (gear) listOf(0, 1) else listOf(0)
     val slots get() = (0 until teams).flatMap { team(it) }
     val taken get() = slots.count { it in shots }
+    /** Alle billeder på disken, også dem færre hold eller slået gear skjuler. */
+    val stored get() = shots.size
+    val hidden get() = stored - taken
     /** Hold med mindst ét billede; de andre er ikke med i collagen. */
     val filled get() = (0 until teams).filter { t -> team(t).any { it in shots } }
     val retaking get() = queue.isNotEmpty()

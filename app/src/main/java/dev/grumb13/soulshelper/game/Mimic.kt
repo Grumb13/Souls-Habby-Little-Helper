@@ -102,6 +102,13 @@ object Mimic {
      */
     fun advise(open: Long, at: Int, bombs: Int = bombsLeft(open), trust: Boolean = true, cancelled: () -> Boolean = { false }): Advice? {
         if (bombs <= 0 || EDGE and bit(at) != 0L || hops(open, at) == 0L) return null
+        if (Native.on) {
+            val out = IntArray(7)
+            when (Native.mimic(open, at, bombs, trust, { cancelled() }, out)) {
+                1 -> return Advice(out[0], out[1], Float.fromBits(out[2]), out[3], (out[5].toLong() shl 32) or (out[4].toLong() and 0xffffffffL), out[6] != 0)
+                0 -> return null
+            }
+        }
         val pens = ArrayList<Pen>()
         pens(open, bit(at), 0L, bombs, pens, cancelled)
         if (cancelled()) return null
@@ -133,6 +140,7 @@ object Mimic {
             val o = Odds(open, cancelled); val v = o.of(p.walls, at)
             if (cancelled()) return null
             if (v > (best?.chance ?: 0f)) best = Advice(o.first(p.walls, at), size(p.inside), v, size(p.walls), p.walls)
+            if (cancelled()) return null   // afbrudt midt i first(): feltet er ikke regnet færdigt
         }
         return best
     }
@@ -157,7 +165,7 @@ object Mimic {
             }
             if (plan != null) return plan
         }
-        return Search(cancelled).plan(open, at, bombs)
+        return Search(cancelled).plan(open, at, bombs) ?: if (cancelled()) null else Search(cancelled, true).plan(open, at, bombs)
     }
 
     /** Som [safeOrder], men mimic'en hopper, som den plejer. */
@@ -179,7 +187,7 @@ object Mimic {
      * Prøver alle bomber i alle rækkefølger, når mimic'en hopper, som den plejer. Er der flere adskilte veje til kanten
      * end bomber, er stillingen tabt; det skærer næsten alt væk.
      */
-    private class Search(private val cancelled: () -> Boolean) {
+    private class Search(private val cancelled: () -> Boolean, private val all: Boolean = false) {
         private val seen = HashMap<Long, Int>()
         private var steps = 0
         private var limit = MAX_STEPS
@@ -218,7 +226,7 @@ object Mimic {
             if (++steps > limit || cancelled()) stopped = true
             if (stopped) return -1
             var found = -1
-            if (ways(open, at, bombs) <= bombs) {
+            if (all || ways(open, at, bombs) <= bombs) {
                 val tries = ArrayList<Int>()
                 each(open and bit(at).inv()) { b ->
                     if (found >= 0) return@each
@@ -226,7 +234,7 @@ object Mimic {
                     if (n < 0) { found = b; return@each }
                     if (EDGE and bit(n) != 0L) return@each
                     val w = ways(o, n, bombs - 1)
-                    if (w < bombs) tries += w * 64 + b
+                    if (all || w < bombs) tries += w * 64 + b
                 }
                 if (found < 0) {
                     tries.sort()
@@ -469,7 +477,7 @@ class MimicTracker {
         val leap = java.lang.Long.bitCount(state.open and r.open.inv()) > 1
         if (!recount && seen < if (back || leap) 3 else 2) return state
         if (back || state.open == 0L) { from = -1; asUsual = 0; unusual = 0; start = startOf(r) ?: maxOf(Mimic.HOLES - maxOf(0, Mimic.bombsLeft(r.open) - Mimic.BOMBS), 0); odd = 0 }
-        else if (r.open != state.open) { from = state.at; still = 0; single = java.lang.Long.bitCount(state.open xor r.open) == 1 }
+        else if (r.open != state.open) { from = state.at; still = 0; single = state.phase != Phase.MOVING && java.lang.Long.bitCount(state.open xor r.open) == 1 }
         if (from >= 0 && r.at != from && single && Mimic.hops(r.open, from) and Mimic.bit(r.at) != 0L) {
             if (Mimic.jump(r.open, from) == r.at) asUsual++ else unusual++
         }
@@ -499,7 +507,7 @@ class MimicTracker {
      */
     private fun recount(r: MimicScanner.Reading): Boolean {
         val s = startOf(r)
-        if (s == null || s == start || r.open != state.open || state.phase == Phase.MOVING) { odd = 0; return false }
+        if (s == null || s == start || r.open != state.open || r.at != state.at || state.phase == Phase.MOVING) { odd = 0; return false }
         if (++odd < RECOUNT) return false
         start = s; odd = 0
         return true

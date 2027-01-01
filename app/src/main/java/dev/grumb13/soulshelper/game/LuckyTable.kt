@@ -1,5 +1,6 @@
 package dev.grumb13.soulshelper.game
 
+import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.InputStream
 import java.util.zip.InflaterInputStream
@@ -41,6 +42,12 @@ class LuckyTable private constructor(
         endgames.addFirst(e)
         return e
     }
+
+    /** Glemmer de beregnede slutspil (til måling og tests). */
+    internal fun forget() = endgames.clear()
+
+    /** Ens tal for ens indhold (til måling og tests). */
+    internal fun fingerprint() = listOf(target, stored, scale, lineBonus, tileBonus, dotCost, masks.contentHashCode(), values.contentHashCode())
 
     /**
      * Værdien af et bræt, eller null hvis det ikke findes (kan ikke nås i spillet: fejlaflæsning).
@@ -87,7 +94,26 @@ class LuckyTable private constructor(
 
         fun w(mask: Int, hold: Shape) = w[pack(mask) * 5 + hold.ordinal]
 
-        init {
+        init { if (!Native.on || !fast()) slow() }
+
+        /** Som [slow], men i Rust (lucky.rs). */
+        private fun fast(): Boolean {
+            val moves = IntArray(3 * 125); var n = 0
+            for (s in Shape.entries) for (t in 0 until Board.CELLS) {
+                val c = pack(Board.cover(s, t / Board.N, t % Board.N) and root.inv())
+                if (c != 0) { moves[n * 3] = s.ordinal; moves[n * 3 + 1] = c; moves[n * 3 + 2] = pack((1 shl t) and root.inv()); n++ }
+            }
+            return Native.luckyEndgame(moves, n, lines(), FloatArray(Board.CELLS + 1) { flipAll(it) }, Board.count(root), target, stored, lineBonus, tileBonus, dotCost, w)
+        }
+
+        /** Rækker og kolonner; hvad der allerede er vendt i root, er talt med. */
+        private fun lines() = IntArray(2 * Board.N) { i ->
+            var m = 0
+            for (k in 0 until Board.N) m = m or if (i < Board.N) Board.bit(i, k) else Board.bit(k, i - Board.N)
+            pack(m and root.inv())
+        }
+
+        private fun slow() {
             // Placeringerne set fra root: form, nye felter og prikkens felt (0 = allerede vendt).
             val shape = IntArray(125); val cov = IntArray(125); val dot = IntArray(125)
             var n = 0
@@ -95,11 +121,7 @@ class LuckyTable private constructor(
                 val c = pack(Board.cover(s, t / Board.N, t % Board.N) and root.inv())
                 if (c != 0) { shape[n] = s.ordinal; cov[n] = c; dot[n] = pack((1 shl t) and root.inv()); n++ }
             }
-            val lines = IntArray(2 * Board.N) { i ->
-                var m = 0
-                for (k in 0 until Board.N) m = m or if (i < Board.N) Board.bit(i, k) else Board.bit(k, i - Board.N)
-                pack(m and root.inv())
-            }
+            val lines = lines()
             val base = Board.count(root)
             val best = FloatArray(25)                 // [lagt form * 5 + form i Hold bagefter]
             for (k in (1 shl free.size) - 1 downTo 0) {
@@ -161,11 +183,20 @@ class LuckyTable private constructor(
                     val dot = d.readInt() / scale
                     val stored = d.readInt()
                     val masks = IntArray(n)
+                    var rest = d
+                    if (Native.on) {
+                        // Resten i ét stykke: en maske fylder højst 4 bytes, og de fem værdier 10.
+                        val data = ByteArray(n * 14); var size = 0
+                        while (size < data.size) { val got = d.read(data, size, data.size - size); if (got < 0) break; size += got }
+                        val values = CharArray(n * 5)
+                        if (Native.luckyTable(data, size, masks, values)) return LuckyTable(target, stored, masks, values, scale, line, tile, dot)
+                        rest = DataInputStream(ByteArrayInputStream(data, 0, size))   // afvist: Kotlin læser de samme bytes
+                    }
                     var prev = 0
                     for (k in 0 until n) {
                         var v = 0; var shift = 0
                         while (true) {
-                            val b = d.readUnsignedByte()
+                            val b = rest.readUnsignedByte()
                             v = v or ((b and 0x7f) shl shift)
                             if (b < 0x80) break
                             shift += 7
@@ -173,7 +204,7 @@ class LuckyTable private constructor(
                         prev += v; masks[k] = prev
                     }
                     val values = CharArray(n * 5)
-                    for (k in values.indices) values[k] = d.readChar()
+                    for (k in values.indices) values[k] = rest.readChar()
                     return LuckyTable(target, stored, masks, values, scale, line, tile, dot)
                 }
             } finally { inf.end() }

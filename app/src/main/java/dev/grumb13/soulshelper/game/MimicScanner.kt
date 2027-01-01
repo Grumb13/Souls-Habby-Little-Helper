@@ -26,7 +26,7 @@ object MimicScanner {
     class Found(val grid: MimicGrid)
 
     fun find(px: Pixels): Pair<Found, Reading>? {
-        val s = SmallImage(px, WIDTH)
+        val s = px.small(WIDTH)
         val g = place(s) ?: return null
         val r = read(s, g) ?: return null
         return Found(MimicGrid(g.cx * s.factor, g.cy * s.factor, g.scale * s.factor)) to r
@@ -37,16 +37,23 @@ object MimicScanner {
         val k = minOf(s.w.toFloat(), s.h * 9f / 16f) / 540f
         val minZoom = if (s.h < s.w * 1.85f) 0.72f else MIN_ZOOM
         val zooms = if (s.h < s.w * 1.85f) 19 else ZOOMS
-        var best = MimicGrid(s.w / 2f, s.h / 2f, k); var top = 0f
+        val grids = Grids()
         for (z in 0..zooms) {
             var y = s.h * 0.38f
             while (y < s.h * 0.72f) {
-                val g = MimicGrid(s.w / 2f, y, k * (minZoom + z * 0.02f)); val f = fit(s, g)
-                if (f > top) { top = f; best = g }
+                grids.add(s.w / 2f, y, k * (minZoom + z * 0.02f))
                 y += 2 * k
             }
         }
-        return best to top
+        return best(s, grids, MimicGrid(s.w / 2f, s.h / 2f, k), 0f)
+    }
+
+    /** Det bedste af [grids], hvis det passer bedre end [old], der passer [fit]. */
+    private fun best(s: SmallImage, grids: Grids, old: MimicGrid, fit: Float): Pair<MimicGrid, Float> {
+        val i = grids.best(s, Native.MIMIC, fit) { x, y, k -> fit(s, MimicGrid(x, y, k)) }
+        if (i < 0) return old to fit
+        val g = grids.at.let { MimicGrid(it[i * 3], it[i * 3 + 1], it[i * 3 + 2]) }
+        return g to fit(s, g)
     }
 
     /**
@@ -59,12 +66,13 @@ object MimicScanner {
         if (top < MIN_FIT * 0.8f) return null
         val k = minOf(s.w.toFloat(), s.h * 9f / 16f) / 540f
         val three = (-1..1).map { j ->
-            var best = c; var t = 0f
-            fun attempt(g: MimicGrid) { val f = fit(s, g); if (f > t) { t = f; best = g } }
-            for (z in -4..4) for (d in -7..7) attempt(MimicGrid(c.cx, c.cy + (j * MimicGrid.ROW * c.scale + d * k), c.scale * (1 + z * 0.01f)))
-            val b = best
-            for (d in -4..4) attempt(MimicGrid(b.cx + d * k, b.cy, b.scale))
-            Triple(best, t, stones(s, best))
+            val near = Grids()
+            for (z in -4..4) for (d in -7..7) near.add(c.cx, c.cy + (j * MimicGrid.ROW * c.scale + d * k), c.scale * (1 + z * 0.01f))
+            val (b, f) = best(s, near, MimicGrid(c.cx, c.cy + j * MimicGrid.ROW * c.scale, c.scale), 0f)
+            val side = Grids()
+            for (d in -4..4) side.add(b.cx + d * k, b.cy, b.scale)
+            val (g, t) = best(s, side, b, f)
+            Triple(g, t, stones(s, g))
         }.sortedByDescending { score(it) }
         val (g, f, n) = three[0]
         return g.takeIf { f >= MIN_FIT && n >= MIN_STONES && score(three[0]) - score(three[1]) >= MARGIN }
@@ -73,12 +81,12 @@ object MimicScanner {
     private fun score(t: Triple<MimicGrid, Float, Int>) = t.third + 2 * t.second
 
     fun read(px: Pixels, at: Found): Reading? {
-        val s = SmallImage(px, WIDTH); val g = at.grid
+        val s = px.small(WIDTH); val g = at.grid
         return read(s, MimicGrid(g.cx / s.factor, g.cy / s.factor, g.scale / s.factor))
     }
 
     /** Til tests. */
-    fun bestFit(px: Pixels): Float = coarse(SmallImage(px, WIDTH)).second
+    fun bestFit(px: Pixels): Float = coarse(px.small(WIDTH)).second
 
     private fun light(s: SmallImage, x0: Float, y0: Float, x1: Float, y1: Float) =
         (s.mean(0, x0, y0, x1, y1) * 30 + s.mean(1, x0, y0, x1, y1) * 59 + s.mean(2, x0, y0, x1, y1) * 11) / 100
@@ -119,9 +127,11 @@ object MimicScanner {
     /** Feltet med mimic'en: guldmaske med rødt. Der skal være præcis én. */
     private fun mimic(s: SmallImage, g: MimicGrid): Int {
         var best = -1; var a = 0; var b = 0
+        val faces = IntArray(2 * Mimic.CELLS)
+        val fast = Native.on && s.mimicFaces(g, faces)
         for (i in 0 until Mimic.CELLS) {
-            var gold = 0; var red = 0
-            for (dy in -9..9) for (dx in -8..8) {
+            var gold = faces[2 * i]; var red = faces[2 * i + 1]
+            if (!fast) for (dy in -9..9) for (dx in -8..8) {
                 val x = g.x(i) + dx * 3 * g.scale; val y = g.y(i) + (dy * 2 - 14) * g.scale
                 val r = s.mean(0, x, y, x + 1, y + 1); val gr = s.mean(1, x, y, x + 1, y + 1); val bl = s.mean(2, x, y, x + 1, y + 1)
                 if (r > 170 && r > bl + 60 && r > gr + 18) gold++

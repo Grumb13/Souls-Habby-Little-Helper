@@ -4,7 +4,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Et skærmbillede som ARGB-pixels. Ren Kotlin, så det kan testes uden Android. */
-class Pixels(val width: Int, val height: Int, val argb: IntArray) {
+class Pixels(val width: Int, val height: Int, val argb: IntArray, private val room: PictureRoom? = null) {
+    internal fun small(target: Float = 270f) = room?.small(this, target) ?: SmallImage(this, target)
     operator fun get(x: Int, y: Int) = argb[y * width + x]
 }
 
@@ -65,8 +66,11 @@ object Calibrator {
         val effW = minOf(w, (h * 9f / 16f).toInt()).coerceAtLeast(1)
         val minLen = (effW * minFrac).toInt()
         val gapTol = maxOf(2, Math.round(effW / 270f))
-        val colRuns = IntArray(w) { x -> longestRun(h, gapTol) { y -> isGap(px[x, y]) } }
-        val rowRuns = IntArray(h) { y -> longestRun(w, gapTol) { x -> isGap(px[x, y]) } }
+        val colRuns = IntArray(w); val rowRuns = IntArray(h)
+        if (!Native.on || !Native.gapRuns(px.argb, w, h, gapTol, colRuns, rowRuns)) {
+            for (x in 0 until w) colRuns[x] = longestRun(h, gapTol) { y -> isGap(px[x, y]) }
+            for (y in 0 until h) rowRuns[y] = longestRun(w, gapTol) { x -> isGap(px[x, y]) }
+        }
         val xs = lattices(lines(colRuns, minLen, gapTol), effW)
         val ys = lattices(lines(rowRuns, minLen, gapTol), effW)
         var best: BoardGrid? = null

@@ -104,11 +104,16 @@ object PetScanner {
     private fun locate(s: SmallImage): Pair<PetGrid, Float> {
         val base = min(s.w.toFloat(), s.h * 9f / 16f) / 540f
         var best = PetGrid(s.w / 2f, s.h / 2f, base); var bestFit = -1f
+        var grids = Grids()
         fun tryGrid(g: PetGrid) {
             val halfH = (PetGrid.PITCH_Y + PetGrid.CARD_H / 2) * g.scale
             if (g.cy - halfH < 0 || g.cy + halfH > s.h) return
-            val f = fit(s, g)
-            if (f > bestFit) { bestFit = f; best = g }
+            grids.add(g.cx, g.cy, g.scale)
+        }
+        fun pick() {
+            val i = grids.best(s, Native.PETS, bestFit) { x, y, k -> fit(s, PetGrid(x, y, k)) }
+            if (i >= 0) { best = grids.at.let { PetGrid(it[i * 3], it[i * 3 + 1], it[i * 3 + 2]) }; bestFit = fit(s, best) }
+            grids = Grids()
         }
         var k = if (s.h < s.w * 1.85f) 0.72f else 0.80f
         while (k <= 1.121f) {
@@ -116,9 +121,11 @@ object PetScanner {
             while (y < s.h * 0.80f) { tryGrid(PetGrid(s.w / 2f, y, base * k)); y += 1f }
             k += 0.02f
         }
+        pick()
         val c = best
         for (dk in -2..2) for (dy in -2..2) for (dx in -3..3)
             tryGrid(PetGrid(c.cx + dx * 0.5f, c.cy + dy * 0.5f, c.scale * (1 + dk * 0.005f)))
+        pick()
         return best to bestFit
     }
 
@@ -150,7 +157,7 @@ object PetScanner {
 
     /** Leder efter kortene i hele billedet. Null, hvis der ikke er 12 kort med pæne kanter og et kendt mønster. */
     fun find(px: Pixels): Pair<Found, Reading>? {
-        val s = SmallImage(px)
+        val s = px.small()
         val (g, f) = locate(s)
         return accept(s, g, f)
     }
@@ -160,7 +167,7 @@ object PetScanner {
      * gitter, der ligger 20-30 px forkert, kan stadig nå op over [MIN_FIT].
      */
     fun findAt(px: Pixels, at: PetGrid): Pair<Found, Reading>? {
-        val s = SmallImage(px)
+        val s = px.small()
         val g = PetGrid(at.cx / s.factor, at.cy / s.factor, at.scale / s.factor)
         val f = fit(s, g)
         return if (f < CLEAR) null else accept(s, g, f)
@@ -187,7 +194,7 @@ object PetScanner {
 
     /** Hurtig aflæsning på en kendt plads. Null, når noget dækker kortene, eller skærmen er en anden. */
     fun read(px: Pixels, at: Found): Reading? {
-        val s = SmallImage(px)
+        val s = px.small()
         if (s.factor != at.factor) return null
         val g = PetGrid(at.grid.cx / s.factor, at.grid.cy / s.factor, at.grid.scale / s.factor)
         val p = panel(s, g)
@@ -196,7 +203,7 @@ object PetScanner {
     }
 
     /** Til tests: hvor godt det bedste sted passer, uanset om det godtages. */
-    fun bestFit(px: Pixels): Float = locate(SmallImage(px)).second
+    fun bestFit(px: Pixels): Float = locate(px.small()).second
 
     private fun up(g: PetGrid, f: Int) = PetGrid(g.cx * f, g.cy * f, g.scale * f)
 

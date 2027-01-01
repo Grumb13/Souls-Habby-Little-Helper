@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -41,6 +42,7 @@ import dev.grumb13.soulshelper.MainActivity
 import dev.grumb13.soulshelper.Prefs
 import dev.grumb13.soulshelper.R
 import dev.grumb13.soulshelper.Speed
+import dev.grumb13.soulshelper.PracticePanel
 import dev.grumb13.soulshelper.TestBenchActivity
 import dev.grumb13.soulshelper.ToolId
 import dev.grumb13.soulshelper.Ui
@@ -60,12 +62,15 @@ import dev.grumb13.soulshelper.game.SweetGift
 import dev.grumb13.soulshelper.game.SweetGiftGrid
 import dev.grumb13.soulshelper.game.SweetGiftScanner
 import dev.grumb13.soulshelper.game.SweetGiftTracker
+import dev.grumb13.soulshelper.game.SweetHeroes
 import dev.grumb13.soulshelper.game.BoardGrid
 import dev.grumb13.soulshelper.game.Calibration
 import dev.grumb13.soulshelper.game.Calibrator
 import dev.grumb13.soulshelper.game.Detector
 import dev.grumb13.soulshelper.game.PetMemory
 import dev.grumb13.soulshelper.game.PetScanner
+import dev.grumb13.soulshelper.game.Native
+import dev.grumb13.soulshelper.game.PictureRoom
 import dev.grumb13.soulshelper.game.Pixels
 import dev.grumb13.soulshelper.game.SavedGrid
 import dev.grumb13.soulshelper.game.ScanDecider
@@ -97,15 +102,15 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private var marks: MarkView? = null
     private var hint: HintCard? = null
     private lateinit var hintLp: WindowManager.LayoutParams
-    private val collage = CollageTool(this)
+    private val gameCollage = CollageTool(this)
+    private val practiceCollage = CollageTool(this, practice = true)
+    private var collage = gameCollage
     private var layer: BackHost? = null   // vifte, ark eller guidekort (ét ad gangen)
     private var snapAnim: ValueAnimator? = null
     private var screenSize = 0 to 0       // målene, overlays er lagt efter
 
     private var asleep = false            // skærmen er slukket eller låst
-    /** Værktøjet, der kørte, da skærmen blev slukket eller spillet forladt, og det, det huskede. Genoptages i spillet. */
-    private var pausedTool: ToolId? = null
-    private var pausedAt = 0L
+    /** Det, et værktøj har husket i runden, og som ikke kan aflæses igen. */
     private var kept: Any? = null
     private var stoppedByHand = false     // [kept] er kun til kortets Continue-knap; en start fra viften er en frisk start
     /** Svaret i Find a Hero, da optagelsen sluttede: det kan vises igen uden en ny optagelse. */
@@ -113,11 +118,13 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private var heroLast: HeroTracker.State? = null
     private var heroTable: HeroTable? = null
     private var heroOld = false           // et gemt svar vises, uden at værktøjet kører
-    private var wasBench = false          // testbænken (og ikke spillet) er fremme
     private var heroAsk = false           // der er spurgt om skærmoptagelse til Find a Hero, og svaret gælder stadig
+    private var heroAskId = 0             // generationsnøgle: et sent svar fra en gammel dialog må ikke gælde
+    internal val sessions by lazy { SessionController(Prefs.SOULS_PACKAGE, packageName) }
+    private var toolSurface = SessionController.Surface.UNKNOWN   // fladen værktøjet kører på
+    private var practice = false          // værktøjet kører i øvelsen: må ikke læse/skrive spillets kalibrering
 
-    private var gameInFront = false
-    private var tool: ToolId? = null      // kørende værktøj
+    @Volatile private var tool: ToolId? = null      // kørende værktøj
     private var grid: BoardGrid? = null
     private var pets: PetMemory? = null   // Pet Memory: det, der er husket i denne kørsel (kun main)
     private var petAt: PetScanner.Found? = null
@@ -134,6 +141,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private var bingoTouchAt = 0L
     private var bingoGiveUpAt = 0L
     private var bingoShown: Any? = null
+    @Volatile private var bingoRun = 0              // stiger for hver beregning, så den forrige stopper
     @Volatile private var bingoAsked = -1           // pladen, der sidst er regnet på
     private var bingoAdvice: Bingo.Advice? = null
     private var bingoFailed = false       // for lidt hukommelse til netop denne plade: prøves ikke igen
@@ -149,6 +157,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private var sweet: SweetGiftTracker? = null   // Sweet Gift: runden i denne kørsel (kun main)
     private var sweetAt: SweetGiftScanner.Found? = null
     private var sweetLast: SweetGift.Board? = null    // seneste billede; et nyt bræt skal ses to gange i træk
+    private var sweetLastAt: List<Int>? = null        // hvor præmierne lå i seneste billede
     private var sweetRuns = 0
     private var sweetSettling = false
     private var sweetBase: SweetGift.Board? = null    // brættet, planen gælder for (uden ugemte bytter)
@@ -176,7 +185,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     override fun onServiceConnected() {
         wm = getSystemService(WindowManager::class.java)
         prefs = Prefs(this)
-        Speed.on = packageName.endsWith(".test")
+        Speed.on = packageName.endsWith(".rust")
         prefs.sp.registerOnSharedPreferenceChangeListener(this)
         instance = this
         asleep = isAsleep()
@@ -207,29 +216,36 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     /** Slukket skærm: ingen skærmbilleder, optagelse eller animationer. Værktøjet sættes på pause. */
     private fun onSleep() {
         asleep = true
-        if (heroAsk && tool == null) stopTool()
+        val asking = heroAsk && tool == null
+        cancelHeroAsk()
+        if (asking) stopTool()
         pause()
-        setFront(false)
+        sessions.observe(-1, null, false) // samme vindue efter oplåsning skal stadig genoptage pausen
+        HeroCapture.stop()
         refreshVisibility()
     }
 
     /**
-     * Skærmen er slukket, eller spillet er forladt: stop, men husk værktøjet og runden. Spillet går ikke videre
-     * imens, så det huskede passer stadig bagefter. Er det alligevel en ny runde, opdager værktøjet det selv.
+     * Skærmen er slukket, eller fladen er forladt: stop, men husk værktøjet og runden i fladens egen
+     * pause-plads. Øvelsen og det rigtige spil deler aldrig pause, så en pause fra spillet ikke kan
+     * genoptages i testbænken (og omvendt).
      */
-    private fun pause() {
+    private fun pause(slot: SessionController.Surface = sessions.surface) {
         val t = tool ?: (if (heroOld) ToolId.HERO else null) ?: return
         val mem = if (heroOld) kept else memory()
+        val table = tableCache
+        val at = SystemClock.uptimeMillis()
         stopTool()
-        pausedTool = t; pausedAt = SystemClock.uptimeMillis(); kept = mem
-        Log.i(TAG, "paused $t")
+        tableCache = table                // Lucky Puzzle: et sekunds indlæsning; onTrimMemory slipper den
+        sessions.pause(slot, SessionController.Paused(t.name, at, mem))
+        Log.i(TAG, "paused $t on $slot")
     }
 
     /** Brættet blev ikke fundet: stop, men lad Try again fortsætte med det, der var husket. */
     private fun stopKeeping() { val mem = memory(); stopTool(); kept = mem }
 
     /** Det, et værktøj har husket i runden, og som ikke kan aflæses igen. */
-    private fun memory(): Any? = if (tool == ToolId.COLLAGE) ToolId.COLLAGE else pets ?: sweet ?: mimic ?: heroAnswer()
+    private fun memory(): Any? = tool?.takeIf { it == ToolId.COLLAGE || it == ToolId.LUCKY } ?: pets ?: sweet ?: mimic ?: heroAnswer()
 
     private fun heroAnswer(): HeroAnswer? {
         val st = heroLast?.takeIf { it.phase == HeroTracker.Phase.PICK || it.phase == HeroTracker.Phase.COVERED } ?: return null
@@ -240,7 +256,8 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     override fun onDestroy() {
         tearDown()
-        worker.shutdownNow(); solver.shutdownNow(); saver.shutdown(); collage.destroy()   // et debug-billede på vej må gøres færdigt
+        worker.shutdownNow(); solver.shutdownNow(); saver.shutdown()
+        gameCollage.destroy(); practiceCollage.destroy()
         super.onDestroy()
     }
 
@@ -251,12 +268,16 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         // Som stopTool: en optagelse/beregning på vej må ikke starte løkken igen bagefter.
         session++; capToken++
         tool = null; grid = null; busy = false; tableCache = null
-        gameInFront = false; heroAsk = false; pausedTool = null; kept = null; heroBubbleY = -1
+        toolSurface = SessionController.Surface.UNKNOWN; practice = false
+        // Glem også fronten: forbindes den samme tjeneste igen, skal spillet tælle som nyt (ventende start).
+        cancelHeroAsk(); sessions.clearAllPaused(); sessions.observe(-1, null, false); sessions.clearCapture()
+        kept = null; heroBubbleY = -1
         pets = null; petAt = null; bingo = null; bingoAt = null; bingoAsked = -1; bingoAdvice = null; bingoFailed = false
         mimic = null; mimicAt = null; mimicAsked = null; mimicAdvice = null
         sweet = null; sweetAt = null; sweetBase = null; sweetPlan = null
         snapAnim?.cancel(); snapAnim = null
         main.removeCallbacksAndMessages(null)
+        runOnWorker { room.clear() }   // 10-25 MB; Android kan beholde tjenesten i hukommelsen
         if (screenRegistered) { runCatching { unregisterReceiver(screenReceiver) }; screenRegistered = false }
         if (::prefs.isInitialized) prefs.sp.unregisterOnSharedPreferenceChangeListener(this)
         if (::wm.isInitialized) removeOverlays()
@@ -264,19 +285,21 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     private fun removeOverlays() {
         listOfNotNull(layer, bubble, marks, hint).forEach { v -> runCatching { wm.removeView(v) } }
-        collage.detach()
+        gameCollage.detach(); practiceCollage.detach()
         layer = null; bubble = null; marks = null; hint = null
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!::wm.isInitialized || bubble == null) return
+        val size = screenW to screenH
+        // Uændrede mål (fx tastatur/skriftstørrelse): rør ikke et åbent lag.
+        if (size == screenSize) { placeHint(); snapToEdge(false); return }
         closeLayer()
         placeHint()
-        val size = screenW to screenH
-        if (size == screenSize) { snapToEdge(false); return }
         screenSize = size
         // Foldet ud eller drejet: stop Hero før snapToEdge, så midlertidig hero-position ikke overskriver brugerens Y.
+        forgetOldHero()                   // markeringen passer ikke til de nye mål
         val t = tool
         if (t == ToolId.HERO) {
             stopTool()
@@ -291,63 +314,84 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     override fun onInterrupt() = Unit
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
-        when (e?.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
-                // Saml hurtige hændelser og læs så den faktiske tilstand.
-                main.removeCallbacks(frontCheck)
-                main.postDelayed(frontCheck, 150)
-            }
-        }
+        if (!::prefs.isInitialized || !prefs.bubbleOn) return   // slået fra: læs ikke vindueslisten
+        val type = e?.eventType
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
+        // Saml hurtige vinduesskift og læs så den faktiske tilstand.
+        main.removeCallbacks(frontCheck)
+        if (tool != null || busy || HeroCapture.running) refreshFrontState() else main.post(frontCheck)
     }
 
-    private val frontCheck = Runnable { setFront(detectFront()) }
+    private val frontCheck = Runnable { refreshFrontState() }
 
-    /**
-     * Er spillet det aktive app-vindue lige nu? Læses fra vindueslisten,
-     * ikke gættet ud fra hændelser. Vores egne overlays er ikke app-vinduer og tæller ikke med.
-     */
-    private fun detectFront(): Boolean {
+    private fun refreshFrontState() {
+        if (!::prefs.isInitialized) return
         val sleep = isAsleep()
         // Vinduesskiftet kan komme før ACTION_SCREEN_OFF; værktøjet skal også her pauses og ikke bare stoppes.
-        if (sleep) { if (!asleep) onSleep(); return false }
-        if (asleep) { asleep = false; refreshVisibility() }
-        if (TestBenchActivity.visible) return true
-        val w = gameWindow() ?: return false
-        val pkg = packageOf(w) ?: return gameInFront
-        return pkg == Prefs.SOULS_PACKAGE
+        if (sleep) { if (!asleep) onSleep() else HeroCapture.stop(); return }
+        asleep = false
+        // Samtykkevinduet dækker midlertidigt spillet. Ingen billeder behandles før målet er bekræftet igen.
+        if (heroAsk && tool == null) return
+        applyFront(detectFront())
     }
 
-    private fun packageOf(w: AccessibilityWindowInfo) = runCatching { w.root?.packageName?.toString() }.getOrNull()
+    /**
+     * Læser den faktiske front fra vindueslisten: øvelsen, Souls eller en anden app. En pakke, der ikke
+     * kan læses, er UNKNOWN og aldrig tilladt — vi gætter ikke på, at det stadig er spillet.
+     */
+    private fun detectFront(): SessionController.Observation {
+        val w = gameWindow() ?: return sessions.observe(-1, null, TestBenchActivity.visible)
+        return sessions.observe(w.id, packageOf(w), TestBenchActivity.visible)
+    }
 
-    private fun setFront(front: Boolean) {
-        if (front == gameInFront) return
-        gameInFront = front
-        val bench = wasBench; wasBench = front && TestBenchActivity.visible
-        Log.i(TAG, "game in front: $front")
-        if (!front) { if (!bench || tool == ToolId.COLLAGE) pause() else if (tool != null) stopTool() }   // testbænkens runde hører ikke til spillet
+    private fun applyFront(obs: SessionController.Observation) {
+        if (obs.targetChanged) {
+            // Flade- eller vindueskifte: Find a Hero-optagelsen må ikke læse videre på den nye flade.
+            HeroCapture.stop()
+            cancelHeroAsk()
+            // Pause gemmes på den flade, vi forlod — aldrig på den nye.
+            if (tool != null || heroOld) pause(obs.previous)
+            kept = null; stoppedByHand = false; heroOld = false
+            closeLayer(); hideHint(); marks?.clear()
+            collage = if (obs.surface == SessionController.Surface.PRACTICE) practiceCollage else gameCollage
+        }
         refreshVisibility()
-        if (!front) return
-        // Tjek igen, når forsinkelsen er gået: har man forladt spillet imens, startes intet.
-        val p = pausedTool?.takeIf { SystemClock.uptimeMillis() - pausedAt < PAUSE_KEEP_MS }
-        val t = takePending()
+        if (!obs.targetChanged && tool != null) sessions.restoreCapture(toolSurface, prefs.onlySouls)
+        if (!obs.targetChanged || !sessions.allowed(prefs.onlySouls)) return
+        // Kun denne flades egen pause må genoptages; spillets pause ligger urørt, mens øvelsen kører.
+        val p = sessions.takePaused(obs.surface, SystemClock.uptimeMillis(), PAUSE_KEEP_MS)
+            ?.let { saved -> runCatching { ToolId.valueOf(saved.tool) }.getOrNull()?.let { it to saved.memory } }
+        val t = takePending(obs.surface)
         when {
-            t != null -> startLater(t, 1200)
+            t != null -> startLater(t, 1200, obs.surface)
             // Optagelsen kræver et nyt ja; det spørger vi først om, når spilleren selv vil.
-            p == ToolId.HERO -> { main.removeCallbacksAndMessages(START); main.postAtTime({ if (gameInFront && tool == null && !heroAsk) resumeHero() }, START, SystemClock.uptimeMillis() + 400) }
-            p != null -> startLater(p, 400)
-            else -> { pausedTool = null; kept = null }
+            p?.first == ToolId.HERO -> {
+                kept = p.second
+                val s = session
+                main.removeCallbacksAndMessages(START)
+                main.postAtTime({ if (s == session && sessions.surface == obs.surface && shouldShow() && layer == null && tool == null && !heroAsk) resumeHero() }, START, SystemClock.uptimeMillis() + 400)
+            }
+            p != null -> { kept = p.second; startLater(p.first, 400, obs.surface) }
+            else -> kept = null
         }
     }
 
-    /** Vælger spilleren selv et værktøj imens, falder den ventende start væk (se [startTool]). */
-    private fun startLater(t: ToolId, delay: Long) {
+    /** Vælger spilleren selv et værktøj imens, falder den ventede start væk (se [startTool]). */
+    private fun startLater(t: ToolId, delay: Long, target: SessionController.Surface = SessionController.Surface.UNKNOWN) {
         main.removeCallbacksAndMessages(START)
-        main.postAtTime({ if (gameInFront) startTool(t) else setPending(t) }, START, SystemClock.uptimeMillis() + delay)
+        main.postAtTime({
+            val current = sessions.surface
+            // En start fra appen er bundet til den flade, spilleren bad om (Souls eller øvelse).
+            if (target != SessionController.Surface.UNKNOWN && current != target) { setPending(t, target); return@postAtTime }
+            // Et åbent lag (vifte, ark, guidekort) må ikke dækkes af et værktøj, der starter under det.
+            if (layer != null) { startLater(t, 400, target); return@postAtTime }
+            if (sessions.allowed(prefs.onlySouls)) startTool(t) else setPending(t, target)
+        }, START, SystemClock.uptimeMillis() + delay)
     }
 
     override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {
         when (key) {
-            "bubble_on", "only_souls" -> { if (!shouldShow()) { stopTool(); closeLayer() }; refreshVisibility() }
+            "bubble_on", "only_souls" -> { if (!shouldShow()) { stopTool(); closeLayer() }; refreshVisibility(); main.removeCallbacks(frontCheck); main.post(frontCheck) }
             "bubble_size" -> { bubble?.discPx = dp(prefs.bubbleDp.toFloat()); snapToEdge(false) }
             "idle_alpha" -> applyAlpha()
             "hint_bottom" -> placeHint()
@@ -358,7 +402,15 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         }
     }
 
-    private fun shouldShow() = prefs.bubbleOn && !asleep && (gameInFront || !prefs.onlySouls)
+    /** Android mangler hukommelse: slip det, der hurtigt kan hentes igen. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (tool != ToolId.LUCKY) tableCache = null
+        if (tool == null) runOnWorker { room.clear() }
+        gameCollage.trim(); practiceCollage.trim()
+    }
+
+    private fun shouldShow() = prefs.bubbleOn && !asleep && sessions.allowed(prefs.onlySouls)
 
     private fun refreshVisibility() {
         val show = shouldShow()
@@ -383,20 +435,23 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     internal val screenH get() = wm.currentWindowMetrics.bounds.height()
     internal val insets get() = wm.currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
 
+    /** Android kan sige nej til et vindue, mens tjenesten er ved at blive lukket; det må ikke vælte appen. */
+    internal fun put(v: View, lp: WindowManager.LayoutParams) = runCatching { wm.addView(v, lp) }.onFailure { Log.w(TAG, "overlay", it) }.isSuccess
+
     @SuppressLint("ClickableViewAccessibility")
     private fun addOverlays() {
         removeOverlays()                  // Android kan forbinde tjenesten igen uden at have lukket den
         screenSize = screenW to screenH
         val mv = MarkView(this)
-        wm.addView(mv, overlayLp(-1, -1, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE))
+        if (!put(mv, overlayLp(-1, -1, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE))) return
         marks = mv
 
         val hc = HintCard(this).apply { visibility = View.GONE }
         hintLp = overlayLp(-1, -2, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
         hint = hc
         placeHint()
-        wm.addView(hc, hintLp)
-        collage.attach()                  // under boblen, som altid skal kunne rammes
+        if (!put(hc, hintLp)) hint = null
+        gameCollage.attach(); practiceCollage.attach() // under boblen, som altid skal kunne rammes
 
         val bv = BubbleView(this).apply { discPx = dp(prefs.bubbleDp.toFloat()) }
         bubbleLp = overlayLp(-2, -2, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -406,8 +461,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         bubbleLp.x = edgeX(savedRight(), size, bv.pad)
         bubbleLp.y = clampY(if (prefs.bubbleY >= 0) prefs.bubbleY else screenH / 3, size)
         bv.setOnTouchListener(BubbleTouch())
-        wm.addView(bv, bubbleLp)
-        bubble = bv
+        if (put(bv, bubbleLp)) bubble = bv
         applyAlpha()
     }
 
@@ -519,8 +573,8 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     }
 
     /** Skærmen må ikke slukke midt i en runde. Uden tryk i [AWAKE_MS] gælder telefonens egen tid igen. */
-    private fun stayAwake() {
-        if (tool == null) return
+    private fun stayAwake(always: Boolean = false) {
+        if (tool == null && !always) return
         marks?.keepScreenOn = true
         main.removeCallbacksAndMessages(AWAKE)
         main.postAtTime({ marks?.keepScreenOn = false }, AWAKE, SystemClock.uptimeMillis() + AWAKE_MS)
@@ -562,9 +616,11 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     /** Opsætningen er overstået, eller et stoppet forløb fortsættes. */
     internal fun startCollage() { kept = ToolId.COLLAGE; startTool(ToolId.COLLAGE) }
 
-    /** Collagen ligger i Galleri. Spilleren kan være gået ud af spillet imens. */
-    internal fun collageSaved() {
-        if (pausedTool == ToolId.COLLAGE) { pausedTool = null; kept = null }
+    /** Collagen ligger i Galleri. Spilleren kan være gået ud af spillet imens, så dens pause skal også glemmes. */
+    internal fun collageSaved(from: CollageTool, inPractice: Boolean) {
+        sessions.forgetPaused(ToolId.COLLAGE.name, inPractice)
+        if (collage !== from) return          // spilleren er på den anden flade nu (øvelse/spil)
+        if (tool == null && kept == ToolId.COLLAGE) { kept = null; main.removeCallbacksAndMessages(START) }   // var ved at fortsætte
         if (tool == ToolId.COLLAGE) { closeLayer(); stopTool() }
         if (tool == null && shouldShow()) showHint("ok", "Team collage", "Saved to Gallery", "The single pictures are deleted again", action = "Make another") { collage.openSetup() }
     }
@@ -582,9 +638,14 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     /** Ét billede af spillet. [done] kører på worker-tråden og ejer billedet; dens [Boolean] svarer på main, om værktøjet stadig kører. */
     internal fun takePicture(onFail: () -> Unit, done: (Bitmap, () -> Boolean) -> Unit) {
-        stayAwake()
+        if (!shouldShow() || !sessions.beginCapture(prefs.onlySouls)) { onFail(); return }
+        stayAwake(always = true)          // ét skærmbillede må ikke nå at blive afbrudt af skærmlås, selv uden værktøj
         val s = session
-        picture(s, { onFail() }) { b, _, _ -> done(b) { s == session } }
+        val generation = sessions.generation
+        picture(s, { if (tool == null) letSleep(); onFail() }) { b, _, _ ->
+            main.post { if (s == session && tool == null) letSleep() }
+            done(b) { s == session && generation == sessions.generation }
+        }
     }
 
     /**
@@ -622,8 +683,8 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     private fun openApp(eventId: String?) {
         stopTool()
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .apply { eventId?.let { putExtra(MainActivity.EXTRA_EVENT, it) } })
+        val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { eventId?.let { putExtra(MainActivity.EXTRA_EVENT, it) } }
+        runCatching { startActivity(i) }.onFailure { Log.w(TAG, "open app", it) }
     }
 
     /** Fælles ramme for ark og guidekort: mørk baggrund, tryk udenfor lukker. */
@@ -681,9 +742,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             }
             tabs.forEachIndexed { i, t ->
                 row.addView(Ui.text(this, t.name, 12f, Ui.MUTED, Ui.HEAVY).apply {
-                    gravity = Gravity.CENTER; setPadding(dp(12), 0, dp(12), 0)
+                    gravity = Gravity.CENTER; setPadding(dp(12), 0, dp(12), 0); minHeight = dp(30)
                     setOnClickListener { paint(i); fill(i) }
-                }, LinearLayout.LayoutParams(-2, dp(30)).apply { marginEnd = dp(6) })
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
             }
             paint(0)
             card.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, Ui.lp().apply { bottomMargin = dp(10) })
@@ -745,21 +806,31 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     private fun placeHint() {
         val h = hint ?: return
-        hintLp.gravity = (if (prefs.hintBottom) Gravity.BOTTOM else Gravity.TOP) or Gravity.START
+        // Kortet kommer med på optagelsen, og nederst ville det dække bordet i Find a Hero.
+        val bottom = prefs.hintBottom && tool != ToolId.HERO
+        hintLp.gravity = (if (bottom) Gravity.BOTTOM else Gravity.TOP) or Gravity.START
         val room = screenW - insets.left - insets.right
         hintLp.width = minOf(room - dp(20), dp(440))
         hintLp.x = insets.left + (room - hintLp.width) / 2
-        hintLp.y = if (prefs.hintBottom) insets.bottom + dp(16) else insets.top + dp(10)
+        hintLp.y = if (bottom) insets.bottom + dp(16) else insets.top + dp(10)
         if (h.isAttachedToWindow) runCatching { wm.updateViewLayout(h, hintLp) }
     }
 
     private fun showHint(kind: String, label: String, title: String, sub: String?, shape: dev.grumb13.soulshelper.game.Shape? = null,
-                         gain: Int? = null, action: String? = null, onAction: (() -> Unit)? = null) {
+                         gain: Int? = null, action: String? = null, picture: Bitmap? = null, choose: HintCard.Picks? = null, onAction: (() -> Unit)? = null) {
         val h = hint ?: return
         if (asleep) return
-        h.show(kind, label, title, sub, shape, gain, action, onAction) { hideHint() }
+        main.removeCallbacksAndMessages(SHOT_HINT)   // et nyt kort må ikke lukkes af det gamles ur
+        // Ét kort i øvelsen. Knapper (fx ny tilladelse) bliver altid i den rigtige dialog.
+        val practice = PracticePanel.forTool(tool)
+        if (practice != null && action == null && choose == null && tool != ToolId.COLLAGE) {
+            h.visibility = View.GONE
+            practice.hint(title, sub)
+            return
+        }
+        h.show(kind, label, title, sub, shape, gain, action, onAction, picture, choose) { hideHint() }
         // Uden knap må kortet ikke sluge tryk: de skal gå til spillet (og melde ACTION_OUTSIDE).
-        val flags = if (action == null) hintLp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val flags = if (action == null && choose == null) hintLp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             else hintLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         if (flags != hintLp.flags) { hintLp.flags = flags; if (h.isAttachedToWindow) runCatching { wm.updateViewLayout(h, hintLp) } }
         if (h.visibility != View.VISIBLE) {
@@ -769,22 +840,29 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         }
     }
 
-    private fun hideHint() { hint?.visibility = View.GONE }
+    private fun hideHint() { hint?.visibility = View.GONE; PracticePanel.active?.reset() }
 
     // ------------------------------------------------------------------ værktøj: tjek → kalibrér → kør
 
     private fun startTool(t: ToolId) {
         if (!prefs.bubbleOn || asleep) return
+        // En anden app er kun et gyldigt mål, når spilleren selv har slået "kun over Souls" fra.
+        if (!sessions.allowed(prefs.onlySouls) || !sessions.beginCapture(prefs.onlySouls)) return
         if (t == ToolId.COLLAGE && kept != ToolId.COLLAGE) { stopTool(); collage.openStart(); return }
         val mem = kept
-        kept = null; pausedTool = null; heroAsk = false; stoppedByHand = false; heroOld = false; heroLast = null; heroTable = null
+        kept = null
+        cancelHeroAsk(); stoppedByHand = false; heroOld = false; heroLast = null; heroTable = null
+        sessions.clearPaused(sessions.surface)
         main.removeCallbacksAndMessages(START)
         if (t != ToolId.HERO) endHero()
         if (t != ToolId.LUCKY) tableCache = null   // ca. 10 MB
         session++; capToken++; busy = false   // som stopTool: en gammel optagelse ejer intet længere
         main.removeCallbacksAndMessages(SCAN)
         main.removeCallbacksAndMessages(HERO_GUARD)
-        tool = t; grid = null; decider = null; touchAt = 0L; failures = 0; saved = prefs.savedGrid(t)
+        tool = t; toolSurface = sessions.surface; practice = toolSurface == SessionController.Surface.PRACTICE
+        grid = null; decider = null; touchAt = 0L; failures = 0
+        // Øvelsen må hverken læse eller skrive spillets kalibrering; den måler altid selv forfra.
+        saved = if (practice) null else prefs.savedGrid(t)
         pets = null; petAt = null; bingo = null; bingoAt = null; bingoAsked = -1; bingoAdvice = null; bingoFailed = false
         mimic = null; mimicAt = null; mimicAsked = null; mimicAdvice = null; mimicFailed = false; calibration.miss()
         sweet = null; sweetAt = null; sweetLast = null; sweetBase = null; sweetPlan = null
@@ -800,16 +878,22 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (t == ToolId.COLLAGE) { hideHint(); setMode(BubbleView.Mode.ACTIVE); collage.started(); return }
         resetScanState()
         showHint("spin", "Lucky Puzzle · 1/3", "Checking the screen", "Looking for the 5×5 board")
-        findBoard(t, session, 1)
+        findBoard(t, session, 1, if (mem == ToolId.LUCKY) RESUME_TRIES else START_TRIES)
     }
 
     /**
      * Søger brættet fra bunden. Det mislykkes tit på et enkelt billede (glimmer, animation, blinkende
      * forhåndsvisning; set i en rigtig optagelse), så vi prøver nogle billeder, før vi giver op.
      */
-    private fun findBoard(t: ToolId, s: Int, attempt: Int) {
+    private fun findBoard(t: ToolId, s: Int, attempt: Int, tries: Int) {
         val known = saved
-        capture(s, onFail = { code -> if (s == session) failStart(t, code) }) { px, ox, oy ->
+        capture(s, onFail = { code ->
+            if (s == session) {
+                // Vinduet skiftede lige nu. Er spillet forladt, når [refreshFrontState] at holde pause (ny session) før næste forsøg.
+                if (code == ERROR_WINDOW_CHANGED && attempt < tries) main.postDelayed({ if (s == session) findBoard(t, s, attempt + 1, tries) }, START_RETRY_MS)
+                else failStart(t, code)
+            }
+        }) { px, ox, oy ->
             val pw = px.width; val ph = px.height   // ikke px i main.post: den holder 10-18 MB i live
             // Den gemte kalibrering bruges kun, når brættet faktisk ses dér. Ellers måles der forfra.
             val old = known?.takeIf { it.fits(px) }?.let { BoardGrid(it.a, it.b, it.c) }?.takeIf { Calibrator.sits(px, it) }
@@ -818,7 +902,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             main.post {
                 if (s != session) return@post
                 if (g == null) {
-                    if (attempt < START_TRIES) main.postDelayed({ if (s == session) findBoard(t, s, attempt + 1) }, START_RETRY_MS)
+                    if (attempt < tries) main.postDelayed({ if (s == session) findBoard(t, s, attempt + 1, tries) }, START_RETRY_MS)
                     else refuse(t)
                     return@post
                 }
@@ -827,7 +911,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 Log.i(TAG, "${if (old != null) "saved calibration" else "calibrated"} ${pw}x$ph: x0=${g.x0} y0=${g.y0} pitch=${g.pitch}")
                 if (keep) save(t, pw, ph, g.x0, g.y0, g.pitch)
                 setMode(BubbleView.Mode.ACTIVE)
-                val target = prefs.luckyTarget
+                val target = luckyGoal()
                 if (old != null) {
                     showHint("spin", "Lucky Puzzle", "Reading the board", null)
                     runOnWorker { table(target) }
@@ -837,12 +921,16 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 marks?.showCalibration(g, ox.toFloat(), oy.toFloat())
                 showHint("ok", "Lucky Puzzle · 2/3", "Board found", "25 tiles · ${"%.1f".format(g.pitch)} px apart")
                 runOnWorker { table(target) }  // forudindlæs, mens kalibreringen vises
-                main.postDelayed({ if (s == session) scheduleScan(0, reset = true) }, 1100)
+                scheduleScan(1100, reset = true)
             }
         }
     }
 
-    private fun save(t: ToolId, w: Int, h: Int, a: Float, b: Float, c: Float) = prefs.setSavedGrid(t, SavedGrid(w, h, a, b, c))
+    private fun save(t: ToolId, w: Int, h: Int, a: Float, b: Float, c: Float) {
+        // Øvelsen har sin egen kalibrering og må aldrig overskrive spillets.
+        if (practice || toolSurface == SessionController.Surface.PRACTICE) return
+        prefs.setSavedGrid(t, SavedGrid(w, h, a, b, c))
+    }
 
     private fun refuse(t: ToolId) {
         tool = null; grid = null
@@ -867,8 +955,13 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private fun stopTool() {
         endHero()
         letSleep()
-        heroAsk = false; kept = null; pausedTool = null; tableCache = null
+        val slot = toolSurface
+        cancelHeroAsk()
+        sessions.clearPaused(slot)
+        sessions.clearCapture()
+        kept = null; tableCache = null
         stoppedByHand = false; heroOld = false; heroLast = null; heroTable = null
+        toolSurface = SessionController.Surface.UNKNOWN; practice = false
         main.removeCallbacksAndMessages(START)
         session++
         capToken++                        // en optagelse på vej må ikke frigive busy for den næste
@@ -878,12 +971,14 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         sweet = null; sweetAt = null; sweetLast = null; sweetBase = null; sweetPlan = null
         main.removeCallbacksAndMessages(SCAN)
         main.removeCallbacksAndMessages(HERO_GUARD)
-        marks?.clear(); hideHint()
+        marks?.clear(); hideHint(); placeHint()
         if (layer == null) setMode(BubbleView.Mode.IDLE)
         collage.stopped()
+        runOnWorker { room.clear() }
     }
 
-    private fun resetScanState() { decider = ScanDecider(prefs.luckyTarget); touchAt = 0L }
+    private fun luckyGoal() = if (practice) TestBenchActivity.luckyGoal ?: prefs.luckyTarget else prefs.luckyTarget
+    private fun resetScanState() { decider = ScanDecider(luckyGoal(), SHOT_GAP_MS); touchAt = 0L; waitFrom = 0L }
 
     private fun scheduleScan(delay: Long, reset: Boolean) {
         if (reset) resetScanState()
@@ -899,9 +994,13 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private fun onGameTouch() {
         touchEpoch++                      // et skærmbillede taget før trykket er forældet
         touchAt = SystemClock.uptimeMillis()
+        if (waitFrom == 0L) waitFrom = touchAt
         decider?.onTouch(touchAt)
-        scheduleScan(ScanDecider.AFTER_TOUCH_MS, reset = false)
+        scheduleScan(if (starved()) 0 else ScanDecider.AFTER_TOUCH_MS, reset = false)
     }
+
+    private var waitFrom = 0L             // første tryk, der ikke er fulgt af en brugt aflæsning; 0: intet venter
+    private fun starved() = waitFrom != 0L && SystemClock.uptimeMillis() - waitFrom > STARVED_MS
 
     private fun runOnWorker(job: () -> Unit) { runCatching { worker.execute(job) } }
 
@@ -911,14 +1010,14 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         val g = grid ?: return
         if (busy) { scheduleScan(RETRY_MS, reset = false); return }
         val s = session
-        val target = prefs.luckyTarget          // læses én gang: samme mål til løsning, nøgle og tekst
+        val target = luckyGoal()               // samme mål til løsning, nøgle og tekst
         // Hver RECAL_AFTER. "dækket"-aflæsning i træk (ikke hver gang: find() er dyr).
         val dec = decider
         val recalibrate = dec != null && dec.coveredRuns > 0 && dec.coveredRuns % RECAL_AFTER == 0
         val epoch = touchEpoch
         // Slås til med: adb shell setprop log.tag.SoulsHelper DEBUG
         if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "scan tick (covered=${dec?.coveredRuns} changes=${dec?.changes})")
-        capture(s, onFail = { code -> scanFailed(s, code) }) { px, ox, oy ->
+        capture(s, onFail = { scanFailed(s) }) { px, ox, oy ->
             val pw = px.width; val ph = px.height   // ikke px i main.post: den holder 10-18 MB i live
             var gg = g
             var seen: Detector.Result? = null
@@ -937,15 +1036,16 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             main.post {
                 if (s != session || grid == null) return@post
                 // Taget før spilleren rørte skærmen: onGameTouch har allerede bestilt en ny scanning.
-                if (epoch != touchEpoch) return@post
+                // Ved hurtige tryk ville ingen aflæsning nogensinde nå frem, så en gang imellem bruges den alligevel.
+                if (epoch != touchEpoch && !starved()) return@post
                 // Målet er skiftet imens: svaret gælder det gamle mål, og en ny scanning er bestilt.
                 if (decider !== dec) return@post
-                failures = 0
+                failures = 0; waitFrom = 0L
                 if (gg !== g) { grid = gg; if (keep) save(ToolId.LUCKY, pw, ph, gg.x0, gg.y0, gg.pitch); Log.i(TAG, "recalibrated: x0=${gg.x0} y0=${gg.y0} pitch=${gg.pitch}") }
                 onReading(gg, ox, oy, target, res, sug)
             }
-            // Debug-billedet (langsomt: PNG) gemmes kun når DEBUG-log er slået til, og først efter svaret er sendt.
-            if (res != null && res.key != savedKey && Log.isLoggable(TAG, Log.DEBUG)) { savedKey = res.key; saveDebug(px, res.key + "\nsuggestion=$sug") }
+            // Debug-billedet (langsomt: PNG) gemmes kun i en debug-build med DEBUG-log slået til, og først efter svaret er sendt.
+            if (res != null && res.key != savedKey && debugImagesOn()) { savedKey = res.key; saveDebug(px, res.key + "\nsuggestion=$sug") }
         }
     }
 
@@ -972,15 +1072,19 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 marks?.clear()
                 showHint("spin", "Lucky Puzzle", "Waiting for the board to settle", null)
             }
-            is ScanDecider.Step.Preview -> showPreviewHint(step.sug)
+            is ScanDecider.Step.Preview -> {
+                step.again?.let { marks?.showSuggestion(g, ox.toFloat(), oy.toFloat(), it) }
+                showPreviewHint(step.sug)
+            }
             is ScanDecider.Step.Keep -> Unit
         }
         scheduleScan(step.delayMs, reset = false)
     }
 
     /** Spillets forhåndsvisning er åben. "Choose" er kun rigtigt, når den aktuelle blok er den foreslåede. */
-    private fun showPreviewHint(sug: Suggestion) {
+    private fun showPreviewHint(sug: Suggestion?) {
         val sub = when {
+            sug == null -> "Tap Cancel to see the best move"
             sug is Suggestion.PutInHold -> "Tap Cancel, then store the block in Hold first"
             sug is Suggestion.Place && sug.useHold -> "Tap Cancel and swap with ⇌ first"
             sug is Suggestion.Place -> "Matches the dot? Tap Choose. Otherwise Cancel"
@@ -1000,7 +1104,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     }
 
     /** Skærmbillede mislykkedes under kørsel: prøv igen lidt senere; sig det først efter nogle gange. */
-    private fun scanFailed(s: Int, code: Int) {
+    private fun scanFailed(s: Int) {
         if (s != session || grid == null) return
         if (++failures >= 3) {
             marks?.clear(); resetScanState()
@@ -1132,6 +1236,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             st.next >= 0 -> showHint("ok", "Pet Memory", "${st.done.size / 2} of 6 pairs found", null)
             else -> showHint("spin", label, "Turn a new card", "Every card you turn is remembered")
         }
+        PracticePanel.forTool(ToolId.PETS)?.pets(st)
     }
 
     // ------------------------------------------------------------------ Magic Bingo
@@ -1236,10 +1341,10 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     /** Regner på [solver]: med to åbne felter tager det mærkbar tid på en telefon og må ikke blokere skærmbilleder. */
     private fun bingoAdvise(s: Int, tr: BingoTracker, open: Int, ox: Int, oy: Int) {
         bingoAsked = open; bingoAdvice = null; bingoFailed = false
-        val four = prefs.bingoFour
+        val four = prefs.bingoFour; val run = ++bingoRun
         runOnSolver {
             val t0 = SystemClock.uptimeMillis()
-            val a = try { Bingo.advise(open, if (four) Bingo.Goal.CHEST_4 else Bingo.Goal.MOST_BINGOS) { s != session || bingoAsked != open || four != prefs.bingoFour } } catch (e: OutOfMemoryError) { Log.w(TAG, "bingo: out of memory", e); null }
+            val a = try { Bingo.advise(open, if (four) Bingo.Goal.CHEST_4 else Bingo.Goal.MOST_BINGOS) { s != session || bingoAsked != open || run != bingoRun } } catch (e: OutOfMemoryError) { Log.w(TAG, "bingo: out of memory", e); null }
             if (a != null) Speed.add(ToolId.BINGO, Speed.Part.SOLVE, (SystemClock.uptimeMillis() - t0) * 1_000_000)
             Log.i(TAG, "bingo: open=${Integer.toBinaryString(open)} four=$four advice=$a in ${SystemClock.uptimeMillis() - t0} ms")
             main.post {
@@ -1274,7 +1379,11 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             BingoTracker.Phase.PLAY ->
                 if (a == null && bingoFailed) showHint("err", label, "Not enough memory for this turn", "Open any slot. The helper continues after it")
                 else if (a == null) showHint("spin", label, "Working out the best slot", null)
-                else showHint("ok", label, "Open the marked slot", "$have now · " + if (prefs.bingoFour) "${Math.round(a.expected * 100).coerceAtMost(100)} % chance of four" else "≈${"%.1f".format(a.expected)} at the end on average")
+                else if (PracticePanel.forTool(ToolId.BINGO) != null) {
+                    val estimate = if (prefs.bingoFour) "${Math.round(a.expected * 100).coerceAtMost(100)}% chance of four" else "≈${"%.1f".format(a.expected)} bingos on average"
+                    showHint("ok", label, "Open the dot · $estimate", "The + marks your move. The estimate includes the game's random picks.")
+                    PracticePanel.forTool(ToolId.BINGO)?.tiles(st.open, 1 shl a.cell, "Suggested row ${a.cell / 5 + 1}, column ${a.cell % 5 + 1}")
+                } else showHint("ok", label, "Open the marked slot", "$have now · " + if (prefs.bingoFour) "${Math.round(a.expected * 100).coerceAtMost(100)} % chance of four" else "≈${"%.1f".format(a.expected)} at the end on average")
         }
     }
 
@@ -1282,6 +1391,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     private fun startSweet(mem: Any?) {
         sweet = mem as? SweetGiftTracker ?: SweetGiftTracker(); calibration.miss(); sweetSettling = false; sweetLeft = 0; sweetMissed = 0; sweetTouchAt = 0L; sweetShown = null
+        sweet?.planned?.let { (b, left) -> sweetBase = b; sweetLeft = left; sweetSolve(b) }
         sweetGiveUpAt = SystemClock.uptimeMillis() + BINGO_WAIT_MS
         stillLooking("Sweet Gift", "Open the Sweet Gift board, and close any popup") { sweetAt == null }
         showHint("spin", "Sweet Gift", if (saved == null) "Calibrating · looking for the board" else "Looking for the board", "Open the Sweet Gift board, and close any popup")
@@ -1311,44 +1421,56 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         return Rect((g.cookieX - e).toInt(), (g.candyY - e).toInt(), (g.x(SweetGift.CELLS - 1) + e).toInt(), (g.cy + 4.7f * g.pitch).toInt())
     }
 
+    /** Kun resultatet må krydse over til hovedtråden, aldrig skærmbilledets pixelbuffer. */
+    private class SweetFrame(
+        val found: SweetGiftScanner.Found?, val board: SweetGift.Board?, val heroes: SweetHeroes?,
+        val fresh: Boolean = false, val cached: Boolean = false, val editing: Boolean = false,
+    )
+
+    private fun readSweetFrame(px: Pixels, at: SweetGiftScanner.Found?, known: SavedGrid?, search: Boolean): SweetFrame {
+        fun read(grid: SweetGiftScanner.Found) = Speed.time(ToolId.SWEET, Speed.Part.READ) { SweetGiftScanner.read(px, grid) }
+        fun frame(grid: SweetGiftScanner.Found, board: SweetGift.Board, fresh: Boolean = false, cached: Boolean = false): SweetFrame {
+            val heroes = if (board.isGolden) SweetGiftScanner.heroes(px, grid.grid, board) else null
+            return SweetFrame(grid, board, heroes, fresh, cached)
+        }
+        if (at != null) {
+            read(at)?.let { return frame(at, it) }
+            // Valgte felter kan mørklægge brættet, selv om redigeringen stadig er åben.
+            if (SweetGiftScanner.editing(px, at)) return SweetFrame(at, null, null, editing = true)
+        } else if (known != null && known.fits(px)) {
+            val old = SweetGiftScanner.Found(SweetGiftGrid(known.a, known.b, known.c), 0f)
+            read(old)?.let { return frame(old, it, cached = true) }
+        }
+        if (search) {
+            val result = Speed.time(ToolId.SWEET, Speed.Part.FIND) { SweetGiftScanner.find(px) }
+            if (result != null) return frame(result.first, result.second, fresh = true)
+        }
+        return SweetFrame(at, null, null)
+    }
+
     private fun sweetScan(s: Int) {
         val tr = sweet ?: return
         if (s != session) return
         if (busy) { sweetNext(s, PET_MS); return }
         val at = sweetAt
-        val search = at == null || calibration.pending || sweetMissed % 3 == 2   // brættet kan være flyttet; find() er dyr
-        val known = if (at == null) saved else null
-        capture(s, over = sweetArea(if (search) null else at), onFail = { code ->
-            if (s == session && sweet === tr) {
-                if (++failures >= 3) { sweetShown = null; marks?.clear(); showHint("err", "Sweet Gift", "Screenshot failed", "Android refused the picture. Retrying") }
-                if (at == null && SystemClock.uptimeMillis() >= sweetGiveUpAt) sweetGiveUp()
-                else sweetNext(s, if (failures >= 3) PET_SLOW_MS else PET_MS)
-            }
+        val search = needsSweetSearch(at)
+        val known = saved
+        capture(s, over = sweetArea(if (search) null else at), onFail = {
+            if (s == session && sweet === tr) sweetCaptureFailed(s, at == null)
         }) { px, ox, oy ->
             val pw = px.width; val ph = px.height   // ikke px i main.post: den holder 10-18 MB i live
-            var found = at; var fresh = false
-            var board = at?.let { Speed.time(ToolId.SWEET, Speed.Part.READ) { SweetGiftScanner.read(px, it) } }
-            // Den gemte kalibrering bruges kun, når brættet kan læses dér. Ellers måles der forfra.
-            val old = known?.takeIf { it.fits(px) }?.let { SweetGiftScanner.Found(SweetGiftGrid(it.a, it.b, it.c), 0f) }
-            if (old != null) board = Speed.time(ToolId.SWEET, Speed.Part.READ) { SweetGiftScanner.read(px, old) }?.also { found = old }
-            val cached = old != null && found === old
-            // Valgte felter gør brættet mørkt, så det ikke kan læses, men redigeringen er stadig åben.
-            val editing = board == null && at != null && SweetGiftScanner.editing(px, at)
-            if (board == null && search && !editing) Speed.time(ToolId.SWEET, Speed.Part.FIND) { SweetGiftScanner.find(px) }?.let { found = it.first; board = it.second; fresh = true }
+            val frame = readSweetFrame(px, at, known, search)
             main.post {
                 if (s != session || sweet !== tr) return@post
                 failures = 0
-                // Et nyt gitter gælder først, når to billeder er enige om det.
-                val sure = !fresh || found!!.grid.let { calibration.confirm(it.cx, it.cy, it.scale) }
-                if (search && !fresh) calibration.miss()
-                val f = if (sure) found else at
+                val sure = confirmSweetGrid(frame, search, pw, ph)
+                val f = if (sure) frame.found else at
                 if (f == null) {
-                    if (SystemClock.uptimeMillis() < sweetGiveUpAt) sweetNext(s, PET_MS) else sweetGiveUp()
+                    retrySweetSearch(s)
                     return@post
                 }
                 sweetAt = f
-                if (fresh && sure) f.grid.let { save(ToolId.SWEET, pw, ph, it.cx, it.cy, it.scale) }
-                if (cached) {
+                if (frame.cached) {
                     Log.i(TAG, "sweet: saved calibration ${pw}x$ph ${f.grid}")
                     setMode(BubbleView.Mode.ACTIVE)
                 } else if (at == null) {
@@ -1360,74 +1482,186 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                     sweetNext(s, CALIBRATION_MS)
                     return@post
                 }
-                sweetRead(tr, board.takeIf { sure }, editing, f.grid, ox, oy)
+                sweetRead(tr, frame.board.takeIf { sure }, frame.heroes, frame.editing, f.grid, ox, oy)
                 sweetNext(s, sweetEvery())
             }
         }
     }
 
-    private fun sweetRead(tr: SweetGiftTracker, seen: SweetGift.Board?, editing: Boolean, g: SweetGiftGrid, ox: Int, oy: Int) {
+    // En fuld søgning er dyr. Efter kalibrering prøver vi kun igen ved hvert tredje manglende bræt.
+    private fun needsSweetSearch(at: SweetGiftScanner.Found?) =
+        at == null || calibration.pending || sweetMissed % 3 == 2
+
+    private fun sweetCaptureFailed(s: Int, searching: Boolean) {
+        val repeated = ++failures >= 3
+        if (repeated) {
+            sweetShown = null
+            marks?.clear()
+            showHint("err", "Sweet Gift", "Screenshot failed", "Android refused the picture. Retrying")
+        }
+        val delay = if (repeated) PET_SLOW_MS else PET_MS
+        if (searching) retrySweetSearch(s, delay) else sweetNext(s, delay)
+    }
+
+    private fun retrySweetSearch(s: Int, delay: Long = PET_MS) {
+        if (SystemClock.uptimeMillis() >= sweetGiveUpAt) sweetGiveUp() else sweetNext(s, delay)
+    }
+
+    /** Genbrug en kendt placering direkte. Gem kun et nyt gitter efter to ens målinger. */
+    private fun confirmSweetGrid(frame: SweetFrame, search: Boolean, width: Int, height: Int): Boolean {
+        if (!frame.fresh) {
+            if (search) calibration.miss()
+            return true
+        }
+        val grid = frame.found?.grid
+        return if (grid != null && calibration.confirm(grid.cx, grid.cy, grid.scale)) {
+            save(ToolId.SWEET, width, height, grid.cx, grid.cy, grid.scale)
+            true
+        } else false
+    }
+
+    private fun sweetRead(tr: SweetGiftTracker, seen: SweetGift.Board?, heroes: SweetHeroes?, editing: Boolean, g: SweetGiftGrid, ox: Int, oy: Int) {
         val base = sweetBase
         if (seen == null) {
             sweetLast = null; sweetSettling = false
-            if (editing && base != null) { sweetMissed = 0; showSweet(base, true, g, ox, oy) }
+            if (editing && base != null) { sweetMissed = 0; showSweet(base, tr.heroes?.cells, true, g, ox, oy) }
             else if (++sweetMissed >= 2) { sweetShown = null; marks?.clear(); hideHint() }   // popup, trækning eller andet foran
             return
         }
         sweetMissed = 0
         val board = seen.copy(swapsLeft = null)   // tallet kan være ulæseligt i et enkelt billede; brættet er det samme
-        if (board == sweetLast) sweetRuns++ else { sweetLast = board; sweetRuns = 1 }
-        sweetSettling = sweetRuns < tr.need(board)
-        if (sweetSettling) return
-        // Under redigering er et bytte først brugt efter Complete, så planen og optællingen står stille imens.
-        if (base == null || seen.bar != SweetGift.BarState.EDITING || !seen.sameAxes(base)) {
-            val left = tr.update(seen)
-            if (board != base || left != sweetLeft) { sweetBase = board; sweetLeft = left; sweetSolve(board) }
+        // To guldpræmier kan bytte plads, uden at brættet ser anderledes ud. Derfor følges billederne også.
+        val known = tr.heroes?.takeIf { heroes != null && base != null && seen.sameAxes(base) }
+        val at = heroes?.let { known?.locate(it) }
+        if (!stableSweetBoard(board, at, tr.need(board))) return
+        // Under redigering er et bytte først brugt efter Complete.
+        val editingBoard = seen.bar == SweetGift.BarState.EDITING
+        if (!editingBoard || base == null || !seen.sameAxes(base)) {
+            commitSweetBoard(tr, seen, board, heroes, at)
         }
-        showSweet(board, seen.bar == SweetGift.BarState.EDITING, g, ox, oy)
+        showSweet(board, at, editingBoard, g, ox, oy)
+    }
+
+    private fun stableSweetBoard(board: SweetGift.Board, at: List<Int>?, required: Int): Boolean {
+        if (board == sweetLast && at == sweetLastAt) sweetRuns++ else {
+            sweetLast = board
+            sweetLastAt = at
+            sweetRuns = 1
+        }
+        sweetSettling = sweetRuns < required
+        return !sweetSettling
+    }
+
+    private fun commitSweetBoard(
+        tr: SweetGiftTracker, seen: SweetGift.Board, board: SweetGift.Board,
+        heroes: SweetHeroes?, at: List<Int>?,
+    ) {
+        val known = tr.heroes
+        val shifted = at != null && at != known?.cells
+        val left = tr.update(seen, shifted = shifted)
+        val changed = shifted || (heroes != null && at == null)
+        if (at != null) known?.moveTo(at) else tr.heroes = heroes
+        if (board == sweetBase && left == sweetLeft && !changed) return
+        sweetBase = board
+        sweetLeft = left
+        tr.planned = board to left
+        sweetSolve(board)
     }
 
     private fun sweetSolve(b: SweetGift.Board) {
         val t0 = SystemClock.uptimeMillis()
-        val pl = Speed.time(ToolId.SWEET, Speed.Part.SOLVE) { SweetGift.solve(b, sweetLeft, if (prefs.sweetGold) SweetGift.Goal.GOLD_ITEMS else SweetGift.Goal.GOLDEN_GATE) }
+        val pick = sweet?.heroes?.pickCell?.takeIf { it >= 0 && b.golds and SweetGift.bit(it) != 0L } ?: -1
+        val pl = Speed.time(ToolId.SWEET, Speed.Part.SOLVE) { SweetGift.solve(b, sweetLeft, if (prefs.sweetGold) SweetGift.Goal.GOLD_ITEMS else SweetGift.Goal.GOLDEN_GATE, favorite = pick) }
         sweetPlan = pl
-        Log.i(TAG, "sweet: $b left=$sweetLeft swaps=${pl.swaps} gate=${pl.gateBefore}>${pl.gateAfter} gold=${pl.goldBefore}>${pl.goldAfter} in ${SystemClock.uptimeMillis() - t0} ms")
+        Log.i(TAG, "sweet: $b left=$sweetLeft pick=$pick swaps=${pl.swaps} gate=${pl.gateBefore}>${pl.gateAfter} gold=${pl.goldBefore}>${pl.goldAfter} in ${SystemClock.uptimeMillis() - t0} ms")
     }
+
+    /** Spilleren valgte en præmie (-1 = Any) eller vil vælge om (null). */
+    private fun sweetPick(h: SweetHeroes, i: Int?, again: () -> Unit) {
+        if (sweet?.heroes !== h) return       // kortet hørte til et tidligere bræt
+        if (i == null) h.askAgain() else h.choose(i)
+        sweetBase?.let { sweetSolve(it) }
+        sweetShown = null
+        again()
+    }
+
+    private fun sweetPicture(h: SweetHeroes, i: Int) = Bitmap.createBitmap(h.pics[i], h.size, h.size, Bitmap.Config.ARGB_8888)
 
     private fun sweetGiveUp() {
         stopKeeping()
         showHint("err", "Can't start", "No Sweet Gift board found", "Open Sweet Gift, then try again", action = "Try again") { startTool(ToolId.SWEET) }
     }
 
-    /** [now] er brættet på skærmen; under redigering kan det have et bytte, der ikke er gemt endnu. */
-    private fun showSweet(now: SweetGift.Board, editing: Boolean, g: SweetGiftGrid, ox: Int, oy: Int) {
+    /** [now] er brættet på skærmen; under redigering kan det have et bytte, der ikke er gemt endnu. [at] er præmiernes pladser i samme billede, null når de ikke kunne følges. */
+    private fun showSweet(now: SweetGift.Board, at: List<Int>?, editing: Boolean, g: SweetGiftGrid, ox: Int, oy: Int) {
         val base = sweetBase ?: return
         val pl = sweetPlan ?: return
         val swap = pl.nextSwap
-        val key = listOf(now, editing, sweetLeft, sweet?.counted, pl, g, ox, oy)
+        val heroes = sweet?.heroes?.takeIf { base.isGolden }
+        val key = listOf(now, at, editing, sweetLeft, sweet?.counted, pl, heroes, heroes?.pick, heroes?.asked, g, ox, oy)
         if (key == sweetShown) return
         sweetShown = key
-        val moved = editing && (now.gates != base.gates || now.golds != base.golds)
-        if (swap != null && !moved) marks?.showSweet(g, ox.toFloat(), oy.toFloat(), swap) else marks?.clear()
-        val name = if (base.isGolden) "Golden Board" else "Sweet Gift"
-        val label = if (sweetLeft > 0 && sweet?.counted == true) "$name · $sweetLeft swap${if (sweetLeft == 1) "" else "s"} left" else name
-        if (moved) {
-            val want = swap?.let { base.withSwap(it.from, it.to) }
-            if (want != null && want.gates == now.gates && want.golds == now.golds) showHint("ok", label, "Tap Complete", "The rewards are in the right place")
+
+        val preview = if (editing) base.preview(now, swap, heroes?.cells, at) else SweetGift.Preview.UNCHANGED
+        val label = sweetLabel(base.isGolden)
+        if (preview != SweetGift.Preview.UNCHANGED) {
+            marks?.clear()
+            if (preview == SweetGift.Preview.MATCH) showHint("ok", label, "Tap Complete", "The rewards are in the right place")
             else showHint("err", label, "Not the marked swap", "Tap Cancel to undo it, or Complete to keep it")
             return
         }
-        when {
-            base.bar == SweetGift.BarState.LOCKED -> showHint("ok", label, "No swaps left", "Open the boxes in the game")
-            swap != null && editing -> showHint("ok", label, "Swap the two marked tiles", "Pick both, then tap Complete")
-            swap != null -> showHint("ok", label, "Swap the two marked tiles", "Tap the change limit bar first · ${sweetChance(pl, true)}")
-            editing -> showHint("ok", label, "No better swap", "Tap Cancel, then open the boxes")
-            else -> showHint("ok", label, "Ready to draw", "No better swap · ${sweetChance(pl, false)}")
+        if (swap != null) marks?.showSweet(g, ox.toFloat(), oy.toFloat(), swap) else marks?.clear()
+        if (base.bar == SweetGift.BarState.LOCKED) {
+            showHint("ok", label, "No swaps left", "Open the boxes in the game")
+            return
         }
+        sweetAdvice(label, pl, heroes, editing) { showSweet(now, at, false, g, ox, oy) }
     }
 
-    /** Det tal, planen forbedrer: chancen for en Golden Gate eller det ventede antal guldfelter. */
+    private fun sweetLabel(golden: Boolean): String {
+        val name = if (golden) "Golden Board" else "Sweet Gift"
+        if (sweetLeft <= 0 || sweet?.counted != true) return name
+        return "$name · $sweetLeft swap${if (sweetLeft == 1) "" else "s"} left"
+    }
+
+    /** Vis samme valg i øvelsen og i spillet. Markeringerne gælder også uden svar. */
+    private fun sweetAdvice(label: String, pl: SweetGift.Plan, heroes: SweetHeroes?, editing: Boolean, again: () -> Unit) {
+        val swap = pl.nextSwap
+        val selectable = heroes?.takeIf { !editing && sweetLeft > 0 }
+        if (selectable != null && !selectable.asked) {
+            val pictures = selectable.pics.indices.map { sweetPicture(selectable, it) }
+            val choices = HintCard.Picks(pictures, selectable.pick) { sweetPick(selectable, it, again) }
+            showHint("ok", label, "Which one do you want most?", "Tap it, or Any for the most gold tiles", choose = choices)
+            return
+        }
+        val change = if (selectable != null) "Change" else null
+        val picture = heroes?.takeIf { it.pick >= 0 }?.let { sweetPicture(it, it.pick) }
+        fun say(title: String, sub: String) = showHint("ok", label, title, sub, action = change, picture = picture) {
+            heroes?.let { sweetPick(it, null, again) }
+        }
+        when {
+            swap != null && editing -> say("Swap the two marked tiles", "Pick both, then tap Complete")
+            swap != null -> say("Swap the two marked tiles", "Tap the change limit bar first · ${sweetChance(pl, true)}")
+            editing -> say("No better swap", "Tap Cancel, then open the boxes")
+            else -> say("Ready to draw", "No better swap · ${sweetChance(pl, false)}")
+        }
+        if (swap != null) sweetPractice(pl, swap, editing)
+    }
+
+    private fun sweetPractice(pl: SweetGift.Plan, swap: SweetGift.Swap, editing: Boolean) {
+        val panel = PracticePanel.forTool(ToolId.SWEET) ?: return
+        val count = pl.swaps.size
+        val unit = if (count == 1) "swap" else "swaps"
+        val step = if (editing) "Pick both, then tap Complete." else "Tap the change limit bar first."
+        panel.hint("Swap the two marked tiles", "${sweetChance(pl, true)} after $count $unit. $step")
+        panel.swap(swap.from, swap.to)
+    }
+
+    /** Det tal, planen forbedrer: chancen for favoritten, for en Golden Gate eller det ventede antal guldfelter. */
     private fun sweetChance(pl: SweetGift.Plan, change: Boolean): String {
+        val p0 = pl.pickBefore; val p1 = pl.pickAfter
+        // Når kun de andre guldfelter bliver bedre, er det dét tal, byttet handler om.
+        if (p0 != null && p1 != null && (!change || p1 > p0)) return "your pick " + (if (change) "%.1f → ".format(p0 * 100) else "") + "%.1f %%".format(p1 * 100)
         val gate = pl.effectiveGoal == SweetGift.Goal.GOLDEN_GATE && (!change || pl.gateAfter > pl.gateBefore)
         fun f(v: Double) = if (gate) "${Math.round(v * 100)} %" else "%.1f".format(v)
         val a = if (gate) pl.gateBefore else pl.goldBefore
@@ -1448,15 +1682,17 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         if (!HeroCapture.running) {
             // Ja-vinduet lægger sig over spillet; værktøjet startes igen fra [heroAllowed].
             val s0 = session
+            val ask = ++heroAskId
             tool = null; letSleep(); setMode(BubbleView.Mode.IDLE); hideHint(); heroAsk = true
+            sessions.clearCapture()
             main.removeCallbacksAndMessages(HERO_GUARD)
-            val ok = runCatching { startActivity(Intent(this, HeroConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            val ok = runCatching { startActivity(Intent(this, HeroConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(EXTRA_ASK, ask)) }
                 .onFailure { Log.w(TAG, "hero: consent", it); heroAsk = false; heroTrouble("Couldn't ask for screen recording", null) }
                 .isSuccess
             // Xiaomi/MIUI og ColorOS kan blokere startActivity lydløst fra baggrunden: giv klar besked efter 4 s,
             // hvis HeroConsentActivity.onCreate() aldrig nåede at åbne (annulleres straks i heroConsentOpened()).
             if (ok) main.postAtTime({
-                if (s0 == session && heroAsk && !HeroCapture.running && tool == null) {
+                if (s0 == session && heroAsk && heroAskId == ask && !HeroCapture.running && tool == null) {
                     heroAsk = false
                     heroTrouble("Permission popup was blocked", "Allow 'Display pop-up windows in background' in phone settings")
                 }
@@ -1470,9 +1706,16 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             heroBubbleY = bubbleLp.y; bubbleLp.y = (screenH * 0.34f).toInt(); runCatching { wm.updateViewLayout(b, bubbleLp) }
         }
         heroSeenAt = SystemClock.uptimeMillis()
+        placeHint()
         setMode(BubbleView.Mode.ACTIVE)
         showHint("spin", "Find a Hero", "Waiting for the round", "Start the round in the game")
-        HeroCapture.listen { st, table, rate, gap -> main.post { if (s == session && tool == ToolId.HERO) showHero(st, table, rate, gap) } }
+        HeroCapture.listen { st, table, rate, gap, pair -> main.post {
+            if (s != session || tool != ToolId.HERO) return@post
+            showHero(st, table, rate, gap)
+            if (table != null && st.phase != HeroTracker.Phase.COVERED) {
+                PracticePanel.forTool(ToolId.HERO)?.hero(st, table.size, if (st.swaps > 0) pair else null)
+            }
+        } }
         main.postAtTime({ heroIdle(s) }, SCAN, SystemClock.uptimeMillis() + PET_WAIT_MS)
     }
 
@@ -1500,9 +1743,28 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         marks?.showHero(android.graphics.RectF(x - w, y - h, x + w, y + h), st.sure)
     }
 
+    /** Optagelsen kører. Nogle telefoner er længe om at lukke Androids dialog, så vi venter på spillet til [until]. */
+    private fun heroWait(ask: Int, until: Long) {
+        if (!heroAsk || heroAskId != ask || tool != null) return
+        val w = gameWindow()
+        val target = sessions.window
+        val ready = w != null && target != null && w.id == target.id && packageOf(w) == target.packageName &&
+            sessions.classify(w.id, target.packageName, TestBenchActivity.visible) == toolSurface
+        if (ready && HeroCapture.running && shouldShow() && !isAsleep() && layer == null) { startTool(ToolId.HERO); return }
+        val now = SystemClock.uptimeMillis()
+        if (now < until) { main.postAtTime({ heroWait(ask, until) }, HERO_GUARD, now + 200); return }
+        clearPending(ToolId.HERO)
+        cancelHeroAsk(); HeroCapture.stop(); refreshFrontState()
+        if (tool == null && layer == null && shouldShow()) heroTrouble("Couldn't get back to the game", "Open the event, then start again")
+    }
+
+    private fun cancelHeroAsk() {
+        heroAsk = false
+        heroAskId++                       // ugyldiggør sene svar fra en tidligere dialog
+    }
+
     /** Tilbage i spillet uden optagelse: var svaret fundet, vises det igen. Ellers er blandingen ikke set til ende. */
     private fun resumeHero() {
-        pausedTool = null
         val a = kept as? HeroAnswer
         if (a == null) { heroTrouble("Paused", "Screen recording stops when you leave the game"); return }
         heroOld = true
@@ -1533,11 +1795,13 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private fun heroIdle(s: Int) {
         if (s != session || tool != ToolId.HERO) return
         val phase = heroLast?.phase
-        val waiting = phase == null || phase == HeroTracker.Phase.SEEK || phase == HeroTracker.Phase.COVERED
+        val waiting = phase == null || phase == HeroTracker.Phase.SEEK || phase == HeroTracker.Phase.COVERED || phase == HeroTracker.Phase.PICK
         val left = if (waiting) heroSeenAt + PET_WAIT_MS - SystemClock.uptimeMillis() else PET_WAIT_MS
         if (left > 0) { main.postAtTime({ heroIdle(s) }, SCAN, SystemClock.uptimeMillis() + left); return }
+        val a = heroAnswer()
         stopTool()
-        heroTrouble("Stopped after 3 quiet minutes", "Screen recording is off again")
+        if (a != null) { kept = a; resumeHero() }   // svaret bliver stående, selv om optagelsen slukkes
+        else heroTrouble("Stopped after 3 quiet minutes", "Screen recording is off again")
     }
 
     private fun heroTrouble(title: String, sub: String?) =
@@ -1580,7 +1844,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     private fun mimicArea(at: MimicScanner.Found?): Rect {
         if (at == null) return Rect(0, (screenH * 0.2f).toInt(), screenW, (screenH * 0.85f).toInt())
         val g = at.grid; val last = Mimic.CELLS - 1; val e = MimicGrid.HALF_W * 1.6f * g.scale
-        return Rect((g.x(0) - e).toInt(), (g.y(0) - e).toInt(), (g.x(last) + e).toInt(), (g.y(last) + e * 1.4f).toInt())
+        // Spillets bombetæller over pladen skal kun være fri, når en ny stilling læses. Ellers ville kortet blinke hele tiden.
+        val up = if (mimic?.let { it.settling || it.state.phase == MimicTracker.Phase.WAITING } == true) 210 * g.scale else e
+        return Rect((g.x(0) - e).toInt(), maxOf(0, (g.y(0) - up).toInt()), (g.x(last) + e).toInt(), (g.y(last) + e * 1.4f).toInt())
     }
 
     private fun mimicScan(s: Int) {
@@ -1688,19 +1954,24 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 else -> showHint("ok", label, "Bomb the marked tile", "≈${(a.chance * 100).toInt().coerceIn(1, 99)} % chance · depends on where it jumps")
             }
         }
+        if (a != null && st.phase == MimicTracker.Phase.PLAY) PracticePanel.forTool(ToolId.MIMIC)?.mimic(st, a)
     }
 
+    private var tableFailed = -1          // kørslen, hvor tabellen ikke kunne indlæses (kun worker-tråden)
     @Volatile private var tableCache: dev.grumb13.soulshelper.game.LuckyTable? = null
 
     /** Den eksakte værditabel for [target] fra assets (indlæses første gang, ~1 s). Null ved fejl: så bruges grådig reserve. */
     private fun table(target: Int): dev.grumb13.soulshelper.game.LuckyTable? {
         tableCache?.takeIf { it.target == target }?.let { return it }
+        if (tableFailed == session) return null   // prøves igen, næste gang værktøjet startes
         return try {
+            tableCache = null                 // to tabeller på én gang er 10 MB for meget på en lille telefon
             val t0 = SystemClock.uptimeMillis()
             val t = Speed.time(ToolId.LUCKY, Speed.Part.LOAD) { assets.open(dev.grumb13.soulshelper.game.LuckyTable.asset(target)).use { dev.grumb13.soulshelper.game.LuckyTable.read(it) } }
             Log.i(TAG, "table $target: ${t.states} states in ${SystemClock.uptimeMillis() - t0} ms")
             tableCache = t; t
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            tableFailed = session
             Log.w(TAG, "table $target failed", e); null
         }
     }
@@ -1717,7 +1988,15 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 val misread = if (!Board.isPossible(res.mask)) " · a tile may be misread" else ""
                 val left = (if (res.holdUnknown) " · Hold unreadable, using current block"
                     else sug.movesLeft?.let { " · ≈${"%.1f".format(it)} moves left" } ?: "") + misread
-                if (sug.useHold) showHint("shape", label, "Tap ⇌ to swap first", "The held $name fits better. Its tiles are shown after the swap$misread", sug.shape)
+                if (PracticePanel.forTool(ToolId.LUCKY) != null) {
+                    val why = when {
+                        res.holdUnknown -> "Hold unreadable · current only"
+                        sug.movesLeft == null -> "Based on the visible board"
+                        else -> "Lowest estimated moves to goal: ≈${"%.1f".format(sug.movesLeft)}"
+                    }
+                    showHint("shape", label, if (sug.useHold) "Swap first · held $name" else "Place $name on the dot", "+${sug.gain} new tiles · $why$misread")
+                    PracticePanel.forTool(ToolId.LUCKY)?.tiles(res.mask, sug.newCells, "$name adds ${sug.gain} new tiles")
+                } else if (sug.useHold) showHint("shape", label, "Tap ⇌ to swap first", "The held $name fits better. Its tiles are shown after the swap$misread", sug.shape)
                 else showHint("shape", label, "Place $name on the dot", "Flips ${sug.gain} new tile${if (sug.gain == 1) "" else "s"}$left", sug.shape, sug.gain)
             }
             is Suggestion.PutInHold -> showHint("shape", label, "Tap Hold to store the ${dev.grumb13.soulshelper.Ui.shapeName(sug.shape).first}", "An empty Hold gives you a free extra block", sug.shape)
@@ -1731,11 +2010,26 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
     // ------------------------------------------------------------------ skærmbilleder
 
-    /** Spillets vindue: det aktive app-vindue, ellers (fx mens vores eget lag har fokus) det øverste. */
-    private fun gameWindow(): AccessibilityWindowInfo? {
-        val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !it.isInPictureInPictureMode }
-        return apps.firstOrNull { it.isActive } ?: apps.firstOrNull { packageOf(it) == Prefs.SOULS_PACKAGE && it.isFocused } ?: apps.firstOrNull()
-    }
+    /** En ulæselig rod giver aldrig tilladelse til at læse skærmen. */
+    private fun packageOf(w: AccessibilityWindowInfo): String? = runCatching {
+        val root = w.root ?: return@runCatching null
+        try { root.packageName?.toString() } finally {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) root.recycle()
+        }
+    }.getOrNull()
+
+    private fun gameWindow(): AccessibilityWindowInfo? = runCatching {
+        val all = windows
+        val apps = all.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !it.isInPictureInPictureMode }
+        apps.firstOrNull { it.isActive } ?: apps.singleOrNull { it.isFocused } ?: run {
+            // Vores eget lag har fokus, eller det er lige lukket, og Android har ikke givet spillet fokus tilbage endnu.
+            val foreign = all.any {
+                (it.isActive || it.isFocused) && it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+            }
+            apps.firstOrNull()?.takeIf { sessions.stillInFront(it.id, foreign) }
+        }
+    }.getOrNull()
 
     /**
      * Tager et skærmbillede og kalder [done] på worker-tråden. Alle fejl ender i [onFail] (main),
@@ -1743,30 +2037,57 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
      * og frigives kun af denne optagelse (token), ikke af en gammel, der lander efter et stop.
      * [over]: på ældre Android skjules kun de af vores overlays, der ligger over dette område (null: alle).
      */
-    private fun capture(s: Int, onFail: (Int) -> Unit, over: Rect? = null, done: (Pixels, Int, Int) -> Unit) = picture(s, onFail, 0, over) { bmp, x, y ->
+    private fun capture(s: Int, onFail: (Int) -> Unit, over: Rect? = null, done: (Pixels, Int, Int) -> Unit) = picture(s, onFail, 0, over, { shot, r -> direct(s, shot, r, done) }) { bmp, x, y ->
         val t = tool
         val px = try {
-            val arr = IntArray(bmp.width * bmp.height)
+            val arr = room.argb(bmp.width * bmp.height)
             bmp.getPixels(arr, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-            Pixels(bmp.width, bmp.height, arr)
+            Pixels(bmp.width, bmp.height, arr, room)
         } finally { bmp.recycle() }
         Speed.add(t, Speed.Part.COPY, System.nanoTime() - copyFrom)
         if (s == session) done(px, x, y)
     }
 
+    private val room = PictureRoom()      // kun worker-tråden
+
+    /**
+     * Læser billedet uden om Bitmap (Rust). False: brug den almindelige vej, fordi farverne skal regnes om, spillet er
+     * skaleret, eller telefonen ikke lader os læse billedet direkte.
+     */
+    private fun direct(s: Int, shot: ScreenshotResult, r: Rect, done: (Pixels, Int, Int) -> Unit): Boolean {
+        val hw = shot.hardwareBuffer; val w = hw.width; val h = hw.height
+        if (!Native.on || !shot.colorSpace.isSrgb || (r.width() > 0 && r.height() > 0 && (w != r.width() || h != r.height()))) return false
+        val arr = room.argb(w * h)
+        if (!Native.picture(hw, w, h, arr)) return false
+        Speed.add(tool, Speed.Part.COPY, System.nanoTime() - copyFrom)
+        if (Log.isLoggable(TAG, Log.DEBUG)) checkDirect(shot, arr)
+        hw.close()                        // 10-18 MB, som aflæsningen ikke bruger
+        if (s == session) done(Pixels(w, h, arr, room), r.left, r.top)
+        return true
+    }
+
+    /** Fejlsøgning: giver den direkte vej præcis de samme farver som Bitmap? */
+    private fun checkDirect(shot: ScreenshotResult, arr: IntArray) {
+        val hard = Bitmap.wrapHardwareBuffer(shot.hardwareBuffer, shot.colorSpace) ?: return
+        val b = try { hard.copy(Bitmap.Config.ARGB_8888, false) } finally { hard.recycle() } ?: return
+        val a = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        b.recycle()
+        Log.d(TAG, "direct picture: ${a.indices.count { (a[it] xor arr[it]) and 0xffffff != 0 }} of ${a.size} pixels differ")
+    }
+
     private var copyFrom = 0L             // hvornår kopieringen begyndte (kun worker-tråden, til Speed)
 
     /** Som [capture], men [done] får selve billedet og skal slippe det igen. */
-    private fun picture(s: Int, onFail: (Int) -> Unit, attempt: Int = 0, over: Rect? = null, done: (Bitmap, Int, Int) -> Unit) {
+    private fun picture(s: Int, onFail: (Int) -> Unit, attempt: Int = 0, over: Rect? = null, direct: ((ScreenshotResult, Rect) -> Boolean)? = null, done: (Bitmap, Int, Int) -> Unit) {
         val tok = ++capToken
         busy = true
         // For tidligt efter forrige billede siger Android nej, og på ældre Android har overlays så blinket forgæves.
         val wait = shotAt + SHOT_GAP_MS - SystemClock.uptimeMillis()
-        if (wait > 0) main.postAtTime({ if (tok == capToken) shoot(s, tok, onFail, attempt, over, done) }, SystemClock.uptimeMillis() + wait)
-        else shoot(s, tok, onFail, attempt, over, done)
+        if (wait > 0) main.postAtTime({ if (tok == capToken) shoot(s, tok, onFail, attempt, over, direct, done) }, SystemClock.uptimeMillis() + wait)
+        else shoot(s, tok, onFail, attempt, over, direct, done)
     }
 
-    private fun shoot(s: Int, tok: Int, onFail: (Int) -> Unit, attempt: Int, over: Rect?, done: (Bitmap, Int, Int) -> Unit) {
+    private fun shoot(s: Int, tok: Int, onFail: (Int) -> Unit, attempt: Int, over: Rect?, direct: ((ScreenshotResult, Rect) -> Boolean)?, done: (Bitmap, Int, Int) -> Unit) {
         val watch = Any()
         fun release() { main.removeCallbacksAndMessages(watch); if (tok == capToken) busy = false }
         fun fail(code: Int) { main.removeCallbacksAndMessages(watch); if (tok == capToken) { busy = false; if (s == session) onFail(code) } }
@@ -1779,25 +2100,39 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                 if (s == session) onFail(-4)
             }
         }, watch, SystemClock.uptimeMillis() + SHOT_TIMEOUT_MS)
-        val win = if (ownWindowShots) gameWindow() else null
+        /** Læser vinduet live og kontrollerer, at det stadig er præcis det, værktøjet startede på. */
+        fun currentWindow(): AccessibilityWindowInfo? {
+            val w = gameWindow() ?: return null
+            return if (sessions.verifyCapture(w.id, packageOf(w), TestBenchActivity.visible, prefs.onlySouls)) w else null
+        }
+        val current = currentWindow()
+        if (current == null) {
+            Log.w(TAG, "screenshot: window changed or unreadable")
+            fail(ERROR_WINDOW_CHANGED)
+            main.post { refreshFrontState() }
+            return
+        }
+        val win = if (ownWindowShots) current else null
         val t = tool
         var asked = 0L                        // til Speed
 
         /** Kopien fra grafikkortet er 10-25 MB og sker derfor på [worker], aldrig på UI-tråden. */
-        fun read(shot: ScreenshotResult) {
+        fun read(shot: ScreenshotResult, gen: Int) {
             copyFrom = System.nanoTime()
             val hw = shot.hardwareBuffer
             try {
-                if (tok != capToken || s != session) return
+                if (tok != capToken || s != session || sessions.generation != gen) return
                 val r = Rect().also { rr -> if (win != null) runCatching { win.getBoundsInScreen(rr) } }
+                if (direct != null && direct(shot, r)) return
                 val hard = Bitmap.wrapHardwareBuffer(hw, shot.colorSpace)
                 val raw = try { hard?.copy(Bitmap.Config.ARGB_8888, false) } finally { hard?.recycle() }
+                hw.close()                // 10-18 MB, som aflæsningen ikke bruger
                 if (raw == null) { Log.w(TAG, "screenshot: no bitmap"); main.post { fail(-1) }; return }
                 // Hvis spillet renderes i skaleret opløsning (fx Samsung Game Booster / compat-mode), skalér til skærmkoordinater.
                 val bmp = if (win != null && r.width() > 0 && r.height() > 0 && (raw.width != r.width() || raw.height != r.height())) {
                     try { Bitmap.createScaledBitmap(raw, r.width(), r.height(), false) } finally { raw.recycle() }
                 } else raw
-                if (s == session && tok == capToken) done(bmp, r.left, r.top) else bmp.recycle()
+                if (s == session && tok == capToken && sessions.generation == gen) done(bmp, r.left, r.top) else bmp.recycle()
             } catch (e: Throwable) {
                 Log.w(TAG, "scan failed", e)
                 main.post { fail(-2) }
@@ -1808,16 +2143,17 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             // For tæt på forrige billede: prøv igen, stadig busy, men kun nogle gange; ellers som en almindelig fejl.
             if (code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && s == session && attempt < MAX_SHOT_RETRIES) {
                 main.removeCallbacksAndMessages(watch)
-                main.postDelayed({ if (tok == capToken) { if (s == session) picture(s, onFail, attempt + 1, over, done) else busy = false } }, RETRY_MS)
+                main.postDelayed({ if (tok == capToken) { if (s == session) picture(s, onFail, attempt + 1, over, direct, done) else busy = false } }, RETRY_MS)
             } else fail(code)
         }
         if (win != null && Build.VERSION.SDK_INT >= 34) {
             // Kun spillets vindue: vores egne overlays kommer ikke med, så intet flimmer.
+            val gen = sessions.generation
             shotAt = SystemClock.uptimeMillis()
             try {
                 asked = System.nanoTime()
                 takeScreenshotOfWindow(win.id, onWorker, object : TakeScreenshotCallback {
-                    override fun onSuccess(shot: ScreenshotResult) { Speed.add(t, Speed.Part.SHOT, System.nanoTime() - asked); read(shot) }
+                    override fun onSuccess(shot: ScreenshotResult) { Speed.add(t, Speed.Part.SHOT, System.nanoTime() - asked); read(shot, gen) }   // lukker altid billedet
                     override fun onFailure(errorCode: Int) { main.post { failed(errorCode) } }
                 })
             } catch (e: Exception) { Log.w(TAG, "screenshot threw", e); fail(-3) }
@@ -1830,6 +2166,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
             main.postDelayed({
                 // Stoppet i de 80 ms: tag intet billede, og vis kun det, der stadig hører til.
                 if (tok != capToken || s != session) { restore(); release(); return@postDelayed }
+                // Vinduet kan nå at skifte, mens vores overlays var skjult: kontrollér lige før udløseren.
+                if (currentWindow() == null) { restore(); fail(ERROR_WINDOW_CHANGED); main.post { refreshFrontState() }; return@postDelayed }
+                val gen = sessions.generation
                 shotAt = SystemClock.uptimeMillis()
                 try {
                     // Svaret kommer på main, så overlays vises igen med det samme, også når [worker] er optaget.
@@ -1838,7 +2177,10 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
                         override fun onSuccess(shot: ScreenshotResult) {
                             Speed.add(t, Speed.Part.SHOT, System.nanoTime() - asked)
                             restore()
-                            if (runCatching { worker.execute { read(shot) } }.isFailure) { runCatching { shot.hardwareBuffer.close() }; release() }
+                            if (s != session || tok != capToken || gen != sessions.generation || currentWindow() == null) {
+                                shot.hardwareBuffer.close(); fail(ERROR_WINDOW_CHANGED); main.post(frontCheck); return
+                            }
+                            if (runCatching { worker.execute { read(shot, gen) } }.isFailure) { runCatching { shot.hardwareBuffer.close() }; release() }
                         }
                         override fun onFailure(errorCode: Int) { restore(); failed(errorCode) }
                     })
@@ -1855,8 +2197,12 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         return Rect.intersects(area, Rect(p[0], p[1], p[0] + v.width, p[1] + v.height))
     }
 
-    /** Seneste scanning gemmes til fejlsøgning: Android/data/dev.grumb13.soulshelper/files/scans/. */
+    /** Seneste scanning gemmes til fejlsøgning: Android/data/dev.grumb13.soulshelper/files/scans/. Aldrig i release. */
+    private val debuggableBuild by lazy { (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
+    private fun debugImagesOn() = debugImageAllowed(debuggableBuild, Log.isLoggable(TAG, Log.DEBUG))
+
     private fun saveDebug(px: Pixels, text: String) {
+        if (!debugImagesOn()) return
         val now = SystemClock.uptimeMillis()
         if (now - lastSave < 1500) return
         lastSave = now
@@ -1896,6 +2242,12 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         private const val START_TRIES = 6
         private const val START_RETRY_MS = 350L   // over Androids grænse (ca. 3 billeder/s)
         private const val RETRY_MS = 350L
+        /** Så længe ventes der på, at spillet er fremme igen efter ja til skærmoptagelse. */
+        private const val HERO_BACK_MS = 4_000L
+        /** Trykker spilleren hele tiden, bruges en aflæsning alligevel så længe efter det første. */
+        private const val STARVED_MS = 1200L
+        /** Efter en pause ventes der på, at brættet er fremme igen. */
+        private const val RESUME_TRIES = 40
         /** Android tillader ét billede pr. 333 ms. */
         private const val PET_MS = 360L
         /** Når intet haster: skærmbilleder mislykkes, eller runden er færdig (næste nedtælling varer ca. 3 s). */
@@ -1918,47 +2270,86 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
         private const val RECAL_AFTER = 3
         /** Genforsøg ved "for hurtigt" pr. skærmbillede, før det regnes som en fejl. */
         private const val MAX_SHOT_RETRIES = 4
+        /** Vinduet skiftede eller kunne ikke læses lige før skærmbilledet. */
+        private const val ERROR_WINDOW_CHANGED = -5
 
         @Volatile private var instance: HelperService? = null
-        private var pendingTool: ToolId? = null
-        private var pendingAt = 0L
+        private data class Pending(val tool: ToolId, val at: Long, val surface: SessionController.Surface)
+        private var pending: Pending? = null
 
-        private fun setPending(t: ToolId) { pendingTool = t; pendingAt = SystemClock.uptimeMillis() }
-        private fun takePending(): ToolId? = pendingTool?.takeIf { SystemClock.uptimeMillis() - pendingAt < PENDING_MS }.also { pendingTool = null }
+        private fun setPending(t: ToolId, surface: SessionController.Surface = SessionController.Surface.UNKNOWN) {
+            pending = Pending(t, SystemClock.uptimeMillis(), surface)
+        }
+
+        private fun clearPending(t: ToolId? = null) {
+            if (t == null || pending?.tool == t) pending = null
+        }
+
+        private fun takePending(surface: SessionController.Surface): ToolId? {
+            val p = pending ?: return null
+            if (SystemClock.uptimeMillis() - p.at >= PENDING_MS) { pending = null; return null }
+            // En start, der hører til den anden flade, ligger urørt til den flade kommer frem.
+            if (p.surface != SessionController.Surface.UNKNOWN && p.surface != surface) return null
+            pending = null
+            return p.tool
+        }
+
+        /** Hele skærmens mål. En almindelig tjeneste som HeroCapture har ingen skærm at måle på. */
+        fun screen(): Rect? = instance?.let { runCatching { it.wm.maximumWindowMetrics.bounds }.getOrNull() }
 
         /** Kører tjenesten faktisk? Android kan vise den som slået til, selv om den er død. */
         val connected get() = instance != null
 
         /** HeroConsentActivity åbnede faktisk (ikke blokeret af MIUI/ColorOS): annullér 4 s timeout. */
-        fun heroConsentOpened() { instance?.main?.removeCallbacksAndMessages(HERO_GUARD) }
+        fun heroConsentOpened(ask: Int) {
+            instance?.takeIf { it.heroAsk && it.heroAskId == ask }?.main?.removeCallbacksAndMessages(HERO_GUARD)
+        }
+
+        /** Den aktuelle samtykke-anmodning, eller -1 hvis ingen er i gang. */
+        fun heroAskIdCurrent(): Int = instance?.takeIf { it.heroAsk }?.heroAskId ?: -1
 
         /** Optagelsen kører. Er spillet ikke fremme igen inden længe, stoppes den. */
-        fun heroAllowed() {
-            val s = instance?.takeIf { it.heroAsk } ?: return HeroCapture.stop()   // et andet værktøj er valgt imens
+        fun heroAllowed(ask: Int) {
+            val s = instance?.takeIf { it.heroAsk && it.heroAskId == ask } ?: return HeroCapture.stop()   // annulleret eller et andet værktøj er valgt imens
             val now = SystemClock.uptimeMillis()
             s.main.removeCallbacksAndMessages(HERO_GUARD)
-            s.main.postAtTime({ if (s.heroAsk && s.tool == null) { if (s.gameInFront || !s.prefs.onlySouls) s.startTool(ToolId.HERO) else setPending(ToolId.HERO) } }, HERO_GUARD, now + 600)
-            s.main.postAtTime({ if (s.tool != ToolId.HERO) { if (pendingTool == ToolId.HERO) pendingTool = null; s.heroAsk = false; HeroCapture.stop() } }, HERO_GUARD, now + 10_000)
+            s.main.postAtTime({ s.heroWait(ask, now + HERO_BACK_MS) }, HERO_GUARD, now + 600)
         }
 
         /** Spilleren sagde nej, eller Android ville ikke starte optagelsen. Vises, når spillet er fremme igen. */
-        fun heroRefused(title: String, sub: String?) {
+        fun heroRefused(ask: Int, title: String, sub: String?) {
             val s = instance ?: return
-            if (!s.heroAsk) return
+            if (!s.heroAsk || s.heroAskId != ask) return
             s.heroAsk = false
-            s.main.postDelayed({ if (s.tool == null && s.shouldShow()) s.heroTrouble(title, sub) }, 700)
+            s.main.post(s.frontCheck)
+            // Bevar [ask] som nøgle: en ny anmodning eller et nyt værktøj skifter den og skjuler den gamle besked.
+            s.main.postDelayed({ if (s.heroAskId == ask && !s.heroAsk && s.tool == null && s.shouldShow()) s.heroTrouble(title, sub) }, 700)
         }
 
         /** Android eller spilleren stoppede optagelsen. */
-        fun heroStopped() { instance?.let { s -> s.main.post { if (s.tool == ToolId.HERO) s.onHeroStopped() } } }
+        fun heroStopped(ask: Int) { instance?.let { s -> s.main.post {
+            if (!HeroCapture.running) {
+                if (s.heroAsk && s.heroAskId == ask) { s.cancelHeroAsk(); s.refreshFrontState() }
+                else if (s.tool == ToolId.HERO) s.onHeroStopped()
+            }
+        } } }
 
         /** Opdaterer straks om spillet/testbænken er i front. */
-        fun refreshFront() { instance?.let { s -> s.main.post { s.setFront(s.detectFront()) } } }
+        fun refreshFront() { instance?.let { s -> s.main.post { s.refreshFrontState() } } }
+
+        fun practiceGoalChanged() { instance?.let { s ->
+            if (s.practice && s.tool == ToolId.LUCKY && s.grid != null) s.scheduleScan(0, reset = true)
+        } }
 
         /** Appen beder om at starte et værktøj; det sker, når spillet er i front. */
-        fun requestStart(t: ToolId) {
+        fun requestStart(t: ToolId, target: SessionController.Surface) {
             val s = instance
-            if (s != null && s.gameInFront) s.startLater(t, 600) else setPending(t)
+            if (s != null) {
+                val here = s.sessions.surface
+                val ready = if (target == SessionController.Surface.UNKNOWN) s.sessions.allowed(s.prefs.onlySouls)
+                    else here == target && s.sessions.allowed(s.prefs.onlySouls)
+                if (ready) s.startLater(t, 600, target) else setPending(t, target)
+            } else setPending(t, target)
         }
     }
 }

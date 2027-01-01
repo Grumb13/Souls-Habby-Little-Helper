@@ -43,7 +43,7 @@ object SweetGiftScanner {
     class Found(val grid: SweetGiftGrid, val fit: Float)
 
     fun find(px: Pixels): Pair<Found, SweetGift.Board>? {
-        val s = SmallImage(px, WIDTH)
+        val s = px.small(WIDTH)
         val (g, f) = locate(s)
         if (f < MIN_FIT) return null
         val full = up(g, s.factor)
@@ -53,7 +53,7 @@ object SweetGiftScanner {
 
     /** Aflæser et bræt på en allerede fundet plads, eller null når brættet ikke ses klart dér. */
     fun read(px: Pixels, at: Found): SweetGift.Board? {
-        val s = SmallImage(px, WIDTH)
+        val s = px.small(WIDTH)
         val g = down(at.grid, s.factor)
         val (f, clear) = fitAndClear(s, g)
         if (f < MIN_FIT || clear < MIN_CLEAR_SEGS) return null
@@ -62,12 +62,34 @@ object SweetGiftScanner {
 
     /** Er redigeringsfeltet åbent? Ses også, mens valgte felter dæmper brættet, så [read] giver null. */
     fun editing(px: Pixels, at: Found): Boolean {
-        val s = SmallImage(px, WIDTH)
+        val s = px.small(WIDTH)
         return readBar(s, down(at.grid, s.factor)) == SweetGift.BarState.EDITING
     }
 
+    /** De fire guldpræmier på et aflæst Golden Board: udklip til kortet og et groft aftryk til at følge dem med. */
+    fun heroes(px: Pixels, at: SweetGiftGrid, board: SweetGift.Board): SweetHeroes {
+        val s = px.small(WIDTH)
+        val g = down(at, s.factor)
+        val cells = (0 until SweetGift.CELLS).filter { board.golds and SweetGift.bit(it) != 0L }
+        val size = (2f * PIC_HALF * at.scale).toInt().coerceIn(1, minOf(px.width, px.height))
+        val pics = cells.map { i ->
+            val x0 = (at.x(i) - size / 2f).toInt().coerceIn(0, px.width - size)
+            val y0 = (at.y(i) - size / 2f).toInt().coerceIn(0, px.height - size)
+            IntArray(size * size) { px[x0 + it % size, y0 + it / size] or (0xff shl 24) }
+        }
+        val step = 2f * PRINT_HALF * g.scale / PRINT_GRID
+        val prints = cells.map { i ->
+            val l = g.x(i) - PRINT_HALF * g.scale; val t = g.y(i) - PRINT_HALF * g.scale
+            IntArray(PRINT_GRID * PRINT_GRID * 3) {
+                val x = l + it / 3 % PRINT_GRID * step; val y = t + it / 3 / PRINT_GRID * step
+                s.mean(it % 3, x, y, x + step, y + step)
+            }
+        }
+        return SweetHeroes(size, pics, prints, cells)
+    }
+
     /** Til tests. */
-    fun bestFit(px: Pixels): Float = locate(SmallImage(px, WIDTH)).second
+    fun bestFit(px: Pixels): Float = locate(px.small(WIDTH)).second
 
     private fun readBoard(
         px: Pixels,
@@ -449,10 +471,13 @@ object SweetGiftScanner {
         fun cxFor(sc: Float) = s.w * 0.5f + 0.566f * SweetGiftGrid.PITCH * sc
         var best = SweetGiftGrid(cxFor(base), s.h * 0.50f, base)
         var bestFit = -1f
+        var grids = Grids()
 
-        fun tryGrid(g: SweetGiftGrid) {
-            val f = fit(s, g)
-            if (f > bestFit) { bestFit = f; best = g }
+        fun tryGrid(g: SweetGiftGrid) = grids.add(g.cx, g.cy, g.scale)
+        fun pick() {
+            val i = grids.best(s, Native.SWEET, bestFit) { x, y, k -> fit(s, SweetGiftGrid(x, y, k)) }
+            if (i >= 0) { best = grids.at.let { SweetGiftGrid(it[i * 3], it[i * 3 + 1], it[i * 3 + 2]) }; bestFit = fit(s, best) }
+            grids = Grids()
         }
 
         // Grov søgning (udvidet nedad på korte/brede skærme som 16:9, tablets og foldables).
@@ -468,14 +493,17 @@ object SweetGiftScanner {
             k += 0.02f
         }
         // Fin-søgning i x, y og skala (0,5 px opløsning).
+        pick()
         val c = best
         for (dk in -3..3) for (dy in -6..6) for (dx in -8..8) {
             tryGrid(SweetGiftGrid(c.cx + dx * 0.75f * base, c.cy + dy * 0.75f * base, c.scale * (1f + dk * 0.005f)))
         }
+        pick()
         val c2 = best
         for (dk in -2..2) for (dy in -3..3) for (dx in -3..3) {
             tryGrid(SweetGiftGrid(c2.cx + dx * 0.35f * base, c2.cy + dy * 0.35f * base, c2.scale * (1f + dk * 0.002f)))
         }
+        pick()
         return best to bestFit
     }
 
@@ -494,6 +522,10 @@ object SweetGiftScanner {
     private const val FRAME_SPREAD_MAX = 20
     private const val GOLDEN_RB_MIN = 78
     private const val GOLDEN_R_MIN = 220
+
+    private const val PIC_HALF = 27f       // med guldkanten
+    private const val PRINT_HALF = 20f     // kun billedet inden for kanten
+    private const val PRINT_GRID = 8
 
     private const val ICON_HALF = 15f
     private const val ICON_GRID = 6

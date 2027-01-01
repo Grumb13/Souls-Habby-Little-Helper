@@ -19,6 +19,8 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.WindowInsets
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
@@ -123,9 +125,11 @@ class OrbitWheelView(
     private val loc = IntArray(2)
     private val capsuleRect = RectF()
     private val arcRect = RectF()
-    private val hitOrbs = ArrayList<HitOrb>(events.size)
+    // Genbruges fra billede til billede; de første [hitCount] gælder.
+    private val hitOrbs = Array(2 * ceil(EDGE_SLOTS).toInt() + 1) { HitOrb() }
+    private var hitCount = 0
 
-    private data class HitOrb(val slot: Int, val x: Float, val y: Float, val r: Float, val labelRect: RectF?)
+    private class HitOrb { var slot = 0; var x = 0f; var y = 0f; var r = 0f; val label = RectF() }
 
     private fun eventAt(slot: Int) = slot.mod(events.size)
 
@@ -149,10 +153,46 @@ class OrbitWheelView(
 
     init {
         textPaint.typeface = Ui.HEAVY
-        textPaint.textSize = ctx.dp(TITLE_DP)
-        subPaint.textSize = ctx.dp(10f)
+        textPaint.textSize = wheelText(TITLE_DP)
+        subPaint.textSize = wheelText(11f)
         chipPaint.typeface = Ui.BOLD
-        chipPaint.textSize = ctx.dp(10f)
+        chipPaint.textSize = wheelText(11f)
+        isFocusable = true
+        contentDescription = if (events.isEmpty()) "Everything is hidden from the bubble. Turn events on under Tools in the app" else "Events"
+        sayFocus()
+    }
+
+    // ------------------------------------------------------------------ skærmlæser
+    // Hjulet er ét felt, der kan skydes frem og tilbage som en skyder; et dobbelttryk starter eventet i midten.
+
+    private fun sayFocus() { if (events.isNotEmpty()) stateDescription = events[eventAt(lastTickIdx)].name }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        if (events.isNotEmpty()) {
+            info.className = android.widget.SeekBar::class.java.name
+            info.isClickable = true
+            info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, if (events[eventAt(lastTickIdx)].tool != null) "start" else "open guide"))
+        }
+        if (events.size > 1) { info.isScrollable = true; info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD); info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD) }
+        // Egne handlinger skal have et ressource-id; ikonernes er entydige.
+        info.addAction(AccessibilityAction(R.drawable.ic_home, "Open the app"))
+        info.addAction(AccessibilityAction(R.drawable.ic_gear, "Settings"))
+        info.addAction(AccessibilityAction(R.drawable.ic_close, "Close"))
+    }
+
+    override fun performAccessibilityAction(action: Int, args: android.os.Bundle?): Boolean {
+        if (closing) return false
+        when (action) {
+            AccessibilityNodeInfo.ACTION_CLICK -> if (events.isEmpty()) return false else { val ev = events[eventAt(scroll.roundToInt())]; close { onLaunch(ev) } }
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> if (events.size < 2) return false else snapTo(scroll.roundToInt() + 1)
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> if (events.size < 2) return false else snapTo(scroll.roundToInt() - 1)
+            R.drawable.ic_home -> close { onHome() }
+            R.drawable.ic_gear -> close { onSettings() }
+            R.drawable.ic_close -> close()
+            else -> return super.performAccessibilityAction(action, args)
+        }
+        return true
     }
 
     override fun onAttachedToWindow() {
@@ -222,14 +262,14 @@ class OrbitWheelView(
         // Blød aura-glød langs buen
         p.strokeWidth = context.dp(6f)
         p.color = Ui.withAlpha(Ui.CYAN, (fade * 38).toInt())
-        c.drawArc(arcRect, startDeg, sweepDeg, false, p)
+        if (events.isNotEmpty()) c.drawArc(arcRect, startDeg, sweepDeg, false, p)   // uden events ville buen gå gennem teksten
         // Skarp 1.6dp lyslinje med blød fade i enderne
         p.strokeWidth = context.dp(1.6f)
         p.color = Color.BLACK
         arcMatrix.setScale(1f, curR.coerceAtLeast(1f)); arcMatrix.postTranslate(0f, hy)
         arcGrad.setLocalMatrix(arcMatrix)
         p.shader = arcGrad; p.alpha = (fade * 255).toInt()
-        c.drawArc(arcRect, startDeg, sweepDeg, false, p)
+        if (events.isNotEmpty()) c.drawArc(arcRect, startDeg, sweepDeg, false, p)
         p.shader = null
 
         // 3. Luk-boble i navet + App & Settings satellitter over/under
@@ -238,7 +278,7 @@ class OrbitWheelView(
         drawSatellite(c, hx, hy + satOffsetY * t, icGear, 0xE614162C.toInt(), 0x80A096FF.toInt(), fade)
 
         // 4. Event-orbs langs buen + fokus-kapsel
-        hitOrbs.clear()
+        hitCount = 0
         capsuleRect.setEmpty()
         if (events.isEmpty()) {
             chipPaint.color = Ui.withAlpha(0x00ECEAF8, (fade * 240).toInt())
@@ -315,11 +355,10 @@ class OrbitWheelView(
                 p.style = Paint.Style.FILL
 
                 // Lille svævende mørk tekst-chip ved nabo-orbs (høj kontrast over lys spilbaggrund)
-                var labelRect: RectF? = null
-                if (!isFocus && abs(deg) <= 56f) {
-                    labelRect = drawNeighborChip(c, chipBgs[i], ev.name, ox, oy, drawR, edgeFade)
-                }
-                hitOrbs.add(HitOrb(slot, ox, oy, drawR + context.dp(6f), labelRect))
+                if (hitCount == hitOrbs.size) continue
+                val hit = hitOrbs[hitCount++]
+                hit.slot = slot; hit.x = ox; hit.y = oy; hit.r = drawR + context.dp(6f); hit.label.setEmpty()
+                if (!isFocus && abs(deg) <= 56f) drawNeighborChip(c, chipBgs[i], ev.name, ox, oy, drawR, edgeFade, hit.label)
             }
         }
     }
@@ -373,23 +412,29 @@ class OrbitWheelView(
         c.restore()
     }
 
-    private fun drawNeighborChip(c: Canvas, chipBg: Drawable, label: String, ox: Float, oy: Float, orbR: Float, alpha: Float): RectF {
+    // Respektér skriftstørrelsen inden for hjulets faste højde. Hele navnet står også i værktøjslisten.
+    private fun wheelText(sp: Float) = android.util.TypedValue.applyDimension(
+        android.util.TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics
+    ).coerceAtMost(context.dp(sp * 1.25f))
+
+    private fun drawNeighborChip(c: Canvas, chipBg: Drawable, label: String, ox: Float, oy: Float, orbR: Float, alpha: Float, rect: RectF) {
         val padH = context.dp(9f)
         val chipH = context.dp(CHIP_H_DP)
-        val tw = chipPaint.measureText(label)
+        val room = (if (onRight) ox else width - ox) - orbR - context.dp(49f)
+        val visible = ellipsize(label, chipPaint, room.coerceAtLeast(context.dp(20f)))
+        val tw = chipPaint.measureText(visible)
         val cw = tw + padH + context.dp(30f)   // plads til, at baggrunden fader ud efter teksten
         val gap = context.dp(6f)
         val x0 = if (onRight) (ox - orbR - gap - cw).coerceAtLeast(context.dp(4f))
             else (ox + orbR + gap).coerceAtMost(width - context.dp(4f) - cw)
-        val rect = RectF(x0, oy - chipH / 2f, x0 + cw, oy + chipH / 2f)
+        rect.set(x0, oy - chipH / 2f, x0 + cw, oy + chipH / 2f)
         drawFaded(c, chipBg, rect, alpha)
         chipPaint.color = Ui.withAlpha(0x00ECEAF8, (alpha * 240).toInt())
         chipPaint.setShadowLayer(context.dp(2.5f), 0f, 0f, Ui.withAlpha(0, (alpha * 200).toInt()))
         val fm = chipPaint.fontMetrics
         val tx = if (onRight) rect.right - padH - tw else rect.left + padH
-        c.drawText(label, tx, rect.centerY() - (fm.ascent + fm.descent) / 2f, chipPaint)
+        c.drawText(visible, tx, rect.centerY() - (fm.ascent + fm.descent) / 2f, chipPaint)
         chipPaint.clearShadowLayer()
-        return rect
     }
 
     private fun drawFocusCapsule(c: Canvas, ev: Event, idx: Int, ox: Float, oy: Float, orbR: Float, alpha: Float) {
@@ -409,9 +454,10 @@ class OrbitWheelView(
         val pad = if (bannerW[idx] > 0f) minOf(bannerW[idx] * 0.5f, context.dp(72f)) else context.dp(16f)
         val textW = (maxW - pad - context.dp(16f)).coerceAtLeast(context.dp(40f))
         // Et langt navn skrives lidt mindre, før det klippes.
-        textPaint.textSize = context.dp(TITLE_DP)
+        val titleSize = wheelText(TITLE_DP)
+        textPaint.textSize = titleSize
         val full = textPaint.measureText(ev.name)
-        if (full > textW) textPaint.textSize = context.dp(TITLE_DP) * (textW / full * 0.98f).coerceAtLeast(0.8f)   // 2 % luft: bredden følger ikke størrelsen helt præcist
+        if (full > textW) textPaint.textSize = titleSize * (textW / full * 0.98f).coerceAtLeast(0.9f)
         val title = ellipsize(ev.name, textPaint, textW)
         val sub = ellipsize(ev.tool?.whenToStart ?: "Open guide", subPaint, textW)
         val tx = if (onRight) capsuleRect.right - pad else capsuleRect.left + pad
@@ -424,8 +470,9 @@ class OrbitWheelView(
         subPaint.setShadowLayer(context.dp(3f), 0f, 0f, shadow)
         val tfm = textPaint.fontMetrics
         val sfm = subPaint.fontMetrics
-        c.drawText(title, tx, capsuleRect.centerY() - context.dp(6f) - (tfm.ascent + tfm.descent) / 2f, textPaint)
-        c.drawText(sub, tx, capsuleRect.centerY() + context.dp(8f) - (sfm.ascent + sfm.descent) / 2f, subPaint)
+        val top = capsuleRect.centerY() - (tfm.descent - tfm.ascent + sfm.descent - sfm.ascent) / 2f
+        c.drawText(title, tx, top - tfm.ascent, textPaint)
+        c.drawText(sub, tx, top - tfm.ascent + tfm.descent - sfm.ascent, subPaint)
         textPaint.clearShadowLayer(); subPaint.clearShadowLayer()
     }
 
@@ -443,6 +490,7 @@ class OrbitWheelView(
         val nearest = scroll.roundToInt()
         if (nearest != lastTickIdx) {
             lastTickIdx = nearest
+            sayFocus()
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
         invalidate()
@@ -492,6 +540,8 @@ class OrbitWheelView(
                 }
                 return true
             }
+            // Løftes den første af to fingre, følger hjulet den anden derfra, uden hop.
+            MotionEvent.ACTION_POINTER_UP -> { moved = true; if (e.actionIndex == 0) lastY = e.getY(1); return true }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (dragging) {
                     velocity?.computeCurrentVelocity(1000)
@@ -533,9 +583,10 @@ class OrbitWheelView(
             close { onLaunch(ev) }; return
         }
         // 4. Tryk på en orb (eller dens nabo-chip) — bagfra, så fokus-orben (tegnet øverst) altid vinder.
-        for (orb in hitOrbs.asReversed()) {
+        for (i in hitCount - 1 downTo 0) {
+            val orb = hitOrbs[i]
             val onOrb = hypot(x - orb.x, y - orb.y) <= orb.r
-            val onChip = orb.labelRect?.contains(x, y) == true
+            val onChip = orb.label.contains(x, y)
             if (onOrb || onChip) {
                 if (orb.slot == focusSlot) {
                     val ev = events[eventAt(orb.slot)]

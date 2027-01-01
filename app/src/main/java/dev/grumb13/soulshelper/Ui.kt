@@ -12,7 +12,6 @@ import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.RippleDrawable
-import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.DecelerateInterpolator
 import android.content.res.ColorStateList
@@ -195,7 +194,8 @@ object Ui {
     fun button(ctx: Context, label: String, kind: String = "pri", small: Boolean = false, onClick: () -> Unit) =
         text(ctx, label, if (small) 12f else 13.5f, if (kind == "danger") RED else ON, HEAVY).apply {
             gravity = Gravity.CENTER
-            minHeight = ctx.dp(if (small) 34 else 44)
+            minHeight = ctx.dp(44)
+            isFocusable = true
             setPadding(ctx.dp(if (small) 12 else 16), 0, ctx.dp(if (small) 12 else 16), 0)
             background = when (kind) {
                 "pri" -> gradient(ctx, if (small) 11f else 14f)
@@ -216,16 +216,18 @@ object Ui {
         fun paint(sel: Int) {
             for (i in 0 until row.childCount) {
                 val t = row.getChildAt(i) as TextView
+                t.isSelected = i == sel
                 t.background = if (i == sel) gradient(ctx, 10f) else null
                 t.setTextColor(if (i == sel) 0xFFFFFFFF.toInt() else MUTED)
             }
         }
         options.forEachIndexed { i, o ->
             row.addView(text(ctx, o, 12f, MUTED, HEAVY).apply {
-                gravity = Gravity.CENTER; minWidth = ctx.dp(44)
+                gravity = Gravity.CENTER; minWidth = ctx.dp(44); minHeight = ctx.dp(44)
+                isFocusable = true
                 setPadding(ctx.dp(10), 0, ctx.dp(10), 0)
                 setOnClickListener { paint(i); onPick(i) }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ctx.dp(30)))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         paint(selected)
         return row
@@ -234,23 +236,35 @@ object Ui {
     /** Kontakt (on/off), tegnet i appens stil. */
     class Switch(ctx: Context, on: Boolean, private val onChange: (Boolean) -> Unit) : View(ctx) {
         var on = on
-            set(v) { field = v; invalidate() }
+            set(v) { field = v; stateDescription = if (v) "On" else "Off"; invalidate() }
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val grad = LinearGradient(0f, 0f, ctx.dp(44f), ctx.dp(26f), GRAD, null, Shader.TileMode.CLAMP)
 
         init {
-            layoutParams = LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(26))
+            layoutParams = LinearLayout.LayoutParams(ctx.dp(48), ctx.dp(48))
+            isFocusable = true
+            stateDescription = if (on) "On" else "Off"
             setOnClickListener { this.on = !this.on; onChange(this.on) }
         }
 
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            info.className = android.widget.Switch::class.java.name
+            info.isCheckable = true
+            info.isChecked = on
+        }
+
         override fun onDraw(c: Canvas) {
-            val h = height.toFloat(); val w = width.toFloat()
-            p.shader = if (on) LinearGradient(0f, 0f, w, h, GRAD, null, Shader.TileMode.CLAMP) else null
+            val h = context.dp(26f); val w = context.dp(44f)
+            c.save(); c.translate((width - w) / 2f, (height - h) / 2f)
+            p.shader = if (on) grad else null
             p.color = if (on) ON else 0xFF2A2848.toInt()
             c.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, p)
             p.shader = null
             p.color = if (on) 0xFFFFFFFF.toInt() else 0xFF8D8AB0.toInt()
             val r = h / 2 - context.dp(3f)
             c.drawCircle(if (on) w - h / 2 else h / 2, h / 2, r, p)
+            c.restore()
         }
     }
 
@@ -260,7 +274,8 @@ object Ui {
         setPadding(0, ctx.dp(6), 0, ctx.dp(6))
         val col = vertical(ctx)
         col.addView(text(ctx, title, 13f))
-        sub?.let { col.addView(text(ctx, it, 11f, MUTED).apply { setPadding(0, ctx.dp(2), 0, 0) }) }
+        sub?.let { col.addView(text(ctx, it, 12f, MUTED).apply { setPadding(0, ctx.dp(2), 0, 0) }) }
+        if (control is Switch && control.contentDescription == null) control.contentDescription = title
         addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         control?.let { addView(it) }
     }
@@ -268,25 +283,34 @@ object Ui {
     /** Række for et event med dets banner bag teksten (eller ikon, når appen er bygget uden bannere). */
     fun eventRow(ctx: Context, e: Event, sub: String, control: View? = null): LinearLayout = row(ctx, e.name, sub, control).apply {
         val ban = e.banner
-        if (ban == null) {
+        // Uden eget banner (Screenshot): samme kort som de andre, med ikonet midt på bannerets plads.
+        // I en app helt uden bannere er alle rækker enkle ikonrækker.
+        val card = ban != null || Content.tools.any { it.banner != null }
+        if (!card) {
             minimumHeight = ctx.dp(56)
             addView(iconTile(ctx, e.icon, e.color, 32, 10f), 0)
         } else {
             minimumHeight = ctx.dp(62)
             setPadding(0, ctx.dp(6), ctx.dp(8), ctx.dp(6))
-            background = bannerCard(ctx, ban, 0xFF1A1838.toInt(), 12f, withAlpha(e.color, 0x40), fadeStart = 0.25f, fadeEnd = 0.70f)
+            background = bannerCard(ctx, ban, 0xFF1A1838.toInt(), 12f, withAlpha(e.color, 0x40), fadeStart = 0.25f, fadeEnd = 0.70f).let {
+                if (ban != null) it else android.graphics.drawable.LayerDrawable(arrayOf(it, android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(withAlpha(e.color, 0x40), withAlpha(e.color, 0), withAlpha(e.color, 0))).apply { cornerRadius = ctx.dp(12f) }))
+            }
             layoutParams = lp().apply { topMargin = ctx.dp(6); bottomMargin = ctx.dp(6) }
+            if (ban == null) addView(iconTile(ctx, e.icon, e.color, 40, 12f).apply { (layoutParams as LinearLayout.LayoutParams).marginStart = ctx.dp(22) }, 0)
         }
         val col = getChildAt(if (ban == null) 1 else 0) as LinearLayout
         (col.getChildAt(0) as TextView).typeface = BOLD
-        (col.layoutParams as LinearLayout.LayoutParams).apply { marginStart = ctx.dp(if (ban != null) 84 else 12); marginEnd = ctx.dp(8) }
+        (col.layoutParams as LinearLayout.LayoutParams).apply { marginStart = ctx.dp(if (ban != null) 84 else if (card) 22 else 12); marginEnd = ctx.dp(8) }
     }
 
     /**
      * Alle værktøjer i én ens liste, i appen og i boblens ark. Et tryk på en række folder dens
      * indstillinger ud; "Start" virker også, når den er foldet ind.
      */
-    fun toolList(ctx: Context, prefs: Prefs, inApp: Boolean, onExpanded: ((View) -> Unit)? = null, onStart: (ToolId) -> Unit): View =
+    fun toolList(ctx: Context, prefs: Prefs, inApp: Boolean, onExpanded: ((View) -> Unit)? = null,
+                 onPractice: ((ToolId) -> Unit)? = null, onStart: (ToolId) -> Unit): View =
         group(ctx, *Content.tools.map { e ->
             val id = e.tool!!
             val sub = when (id) {
@@ -298,15 +322,18 @@ object Ui {
                 ToolId.HERO -> "Follows the card. Needs screen recording"
                 ToolId.COLLAGE -> e.subtitle
             }
-            val head = eventRow(ctx, e, sub, button(ctx, "Start", small = true) { onStart(id) })
+            val head = eventRow(ctx, e, sub, button(ctx, "Start", small = true) { onStart(id) }.apply { contentDescription = "Start ${e.name}" })
             val box = vertical(ctx)
+            if (inApp && onPractice != null) box.addView(button(ctx, "Practice ${e.name}", "sec") { onPractice(id) }, lp())
             when (id) {
                 ToolId.LUCKY -> box.addView(luckyGoalRow(ctx, prefs))
                 ToolId.BINGO -> box.addView(bingoGoalRow(ctx, prefs))
                 ToolId.SWEET -> box.addView(sweetGoalRow(ctx, prefs))
                 else -> Unit
             }
-            if (inApp) box.addView(row(ctx, "Show in bubble", null, Switch(ctx, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) }))
+            if (inApp) box.addView(row(ctx, "Show in bubble", null, Switch(ctx, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) }.apply {
+                contentDescription = "Show ${e.name} in bubble"
+            }))
             if (id != ToolId.COLLAGE) box.addView(calibrationRow(ctx, prefs, id))
             if (box.childCount == 0) return@map head      // intet at folde ud
             val item = vertical(ctx).apply { addView(head); addView(box, lp()) }
@@ -387,7 +414,7 @@ object Ui {
         })
         head.isClickable = true
         head.foreground = RippleDrawable(ColorStateList.valueOf(0x1FFFFFFF), null, rounded(ctx, 0xFFFFFFFF.toInt(), 12f))
-        fun describe() { if (Build.VERSION.SDK_INT >= 30) head.stateDescription = if (isOpen) "Expanded" else "Collapsed" }
+        fun describe() { head.stateDescription = if (isOpen) "Expanded" else "Collapsed" }
         describe()
         head.accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
@@ -452,6 +479,7 @@ object Ui {
     /** Lille 3×3-tegning af en form; feltet man trykker på er fremhævet. */
     class ShapeView(ctx: Context, private val shape: Shape, private val cellDp: Float = 18f) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val grad = (ctx.dp(cellDp) + ctx.dp(3f)).let { LinearGradient(it, it, it + ctx.dp(cellDp), it + ctx.dp(cellDp), GRAD, null, Shader.TileMode.CLAMP) }   // det midterste felt
 
         init {
             val s = ctx.dp(cellDp * 3 + 6).toInt()
@@ -464,7 +492,7 @@ object Ui {
                 val x = (col + 1) * (cell + gap); val y = (r + 1) * (cell + gap)
                 val anchor = r == 0 && col == 0
                 val on = shape.offsets.contains(r to col)
-                p.shader = if (anchor) LinearGradient(x, y, x + cell, y + cell, GRAD, null, Shader.TileMode.CLAMP) else null
+                p.shader = if (anchor) grad else null
                 p.color = when { anchor -> ON; on -> 0x8C7B5CFF.toInt(); else -> 0x0DFFFFFF }
                 c.drawRoundRect(x, y, x + cell, y + cell, rad, rad, p)
             }

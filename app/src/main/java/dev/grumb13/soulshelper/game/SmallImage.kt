@@ -5,15 +5,25 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Skærmbilledet i lille udgave (ca. [target] px effektiv bredde) med summer, så et rektangels middelfarve er gratis. */
-internal class SmallImage(px: Pixels, target: Float = 270f) {
+internal class SmallImage(px: Pixels, target: Float = 270f, old: SmallImage? = null) {
     // effW = min(width, height * 9/16): identisk med width på alle portrættelefoner (16:9..23:9),
     // men bevarer fuld kantopløsning på brede foldables og landscape-tablets.
     val factor = max(1, Math.round(min(px.width.toFloat(), px.height * 9f / 16f) / target))
     val w = px.width / factor
     val h = px.height / factor
-    private val sum = Array(3) { IntArray((w + 1) * (h + 1)) }
+    private val sum: Array<IntArray> = old?.takeIf { it.w == w && it.h == h }?.sum ?: Array(3) { IntArray((w + 1) * (h + 1)) }
 
     init {
+        if (!Native.on || !Native.shrink(px.argb, px.width, px.height, factor, sum[0], sum[1], sum[2])) shrink(px)
+    }
+
+    /** Se [Native.best]. */
+    fun best(kind: Int, g: Grids, above: Float) = Native.best(kind, sum[0], sum[1], sum[2], w, h, g.at, g.n, above)
+
+    /** Se [Native.mimicFaces]. */
+    fun mimicFaces(g: MimicGrid, out: IntArray) = Native.mimicFaces(sum[0], sum[1], sum[2], w, h, g.cx, g.cy, g.scale, out)
+
+    private fun shrink(px: Pixels) {
         val n = factor * factor
         val row = IntArray(3)
         for (y in 0 until h) {
@@ -43,4 +53,21 @@ internal class SmallImage(px: Pixels, target: Float = 270f) {
     /** Farveforskel mellem to lige store rektangler. */
     fun diff(l: Float, t: Float, r: Float, b: Float, dx: Float, dy: Float): Int =
         (0 until 3).sumOf { abs(mean(it, l, t, r, b) - mean(it, l + dx, t + dy, r + dx, b + dy)) } / 3
+}
+
+/**
+ * Hukommelsen til ét skærmbillede, brugt igen til det næste. Ellers smides 20-40 MB ud pr. billede, og på en ældre
+ * telefon hakker alt, mens Android rydder op. Kun til én tråd, og et billede er kun gyldigt, til det næste tages.
+ */
+class PictureRoom {
+    private var argb = IntArray(0)
+    private var small: SmallImage? = null
+    private var made = 0f            // målet for [small], eller 0 når den hører til et gammelt billede
+
+    fun argb(size: Int): IntArray { made = 0f; if (argb.size != size) argb = IntArray(size); return argb }
+    fun clear() { argb = IntArray(0); small = null; made = 0f }
+
+    /** Samme billede læses tit flere gange (læs, led, led efter bjælken): gør kun arbejdet én gang. */
+    internal fun small(px: Pixels, target: Float): SmallImage =
+        small?.takeIf { made == target } ?: SmallImage(px, target, small).also { small = it; made = target }
 }

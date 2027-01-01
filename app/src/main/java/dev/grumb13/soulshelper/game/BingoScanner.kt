@@ -26,11 +26,12 @@ object BingoScanner {
     class Found(val grid: BingoGrid, val fit: Float)
 
     fun find(px: Pixels): Pair<Found, Int>? {
-        val s = SmallImage(px, WIDTH)
+        val s = px.small(WIDTH)
         val (g, f) = locate(s)
         if (f < MIN_FIT) return null
-        tiles(s, g)?.let { return Found(up(g, s.factor), f) to it }
+        tiles(s, g)?.let { return if (covered(s, g)) null else Found(up(g, s.factor), f) to it }
         val (n, open) = nearby(s, g, f) ?: return null
+        if (covered(s, n)) return null
         return Found(up(n, s.factor), fit(s, n)) to open
     }
 
@@ -58,16 +59,31 @@ object BingoScanner {
 
     /** De åbne felter på en kendt plads, eller null når pladen ikke ses klart dér. */
     fun read(px: Pixels, at: Found): Int? {
-        val s = SmallImage(px, WIDTH)
+        val s = px.small(WIDTH)
         val g = BingoGrid(at.grid.cx / s.factor, at.grid.cy / s.factor, at.grid.scale / s.factor)
         val f = fit(s, g)
-        if (f >= MIN_FIT) tiles(s, g)?.let { return it }
+        if (f >= MIN_FIT) tiles(s, g)?.let { return if (covered(s, g)) null else it }
         // Ligger pladen lidt ved siden af, passer nettet næsten. Nabo-nettene skal selv klare MIN_FIT.
-        return if (f < NEARLY_FIT) null else nearby(s, g, f)?.second
+        return if (f < NEARLY_FIT) null else nearby(s, g, f)?.takeIf { !covered(s, it.first) }?.second
+    }
+
+    /** Mangler en hel række sin over- eller underkant, ligger der noget over den (fx en mørk notifikation, der ligner åbne felter). */
+    private fun covered(s: SmallImage, g: BingoGrid): Boolean {
+        val k = g.scale; val r = 20 * k; val a = 24 * k; val b = 28 * k; val d = 9 * k
+        var least = Int.MAX_VALUE
+        for (row in 0 until Bingo.N) {
+            var top = 0; var low = 0
+            for (i in row * Bingo.N until (row + 1) * Bingo.N) {
+                val x = g.x(i); val y = g.y(i)
+                top += min(EDGE_CAP, s.diff(x - r, y - b, x + r, y - a, 0f, -d)); low += min(EDGE_CAP, s.diff(x - r, y + a, x + r, y + b, 0f, d))
+            }
+            least = minOf(least, top, low)
+        }
+        return least < ROW_EDGE * Bingo.N
     }
 
     /** Til tests. */
-    fun bestFit(px: Pixels): Float = locate(SmallImage(px, WIDTH)).second
+    fun bestFit(px: Pixels): Float = locate(px.small(WIDTH)).second
 
     private fun tiles(s: SmallImage, g: BingoGrid): Int? = tiles(edges(s, g))
 
@@ -114,11 +130,16 @@ object BingoScanner {
         val effW = min(s.w.toFloat(), s.h * 9f / 16f)
         val base = effW / 540f
         var best = BingoGrid(s.w / 2f, s.h / 2f, base); var bestFit = -1f
+        var grids = Grids()
         fun tryGrid(g: BingoGrid) {
             val r = 2.6f * BingoGrid.PITCH * g.scale
             if (g.cy - r < 0 || g.cy + r > s.h || g.cx - r < 0 || g.cx + r > s.w) return
-            val f = fit(s, g)
-            if (f > bestFit) { bestFit = f; best = g }
+            grids.add(g.cx, g.cy, g.scale)
+        }
+        fun pick() {
+            val i = grids.best(s, Native.BINGO, bestFit) { x, y, k -> fit(s, BingoGrid(x, y, k)) }
+            if (i >= 0) { best = grids.at.let { BingoGrid(it[i * 3], it[i * 3 + 1], it[i * 3 + 2]) }; bestFit = fit(s, best) }
+            grids = Grids()
         }
         var k = if (s.h < s.w * 1.85f) 0.78f else 0.86f
         while (k <= 1.121f) {
@@ -126,9 +147,11 @@ object BingoScanner {
             while (y < s.h * 0.72f) { tryGrid(BingoGrid(s.w / 2f, y, base * k)); y += 2f * base }
             k += 0.02f
         }
+        pick()
         val c = best
         for (dk in -2..2) for (dy in -4..4) for (dx in -3..3)
             tryGrid(BingoGrid(c.cx + dx * 0.5f * base, c.cy + dy * 0.5f * base, c.scale * (1 + dk * 0.005f)))
+        pick()
         return best to bestFit
     }
 
@@ -136,6 +159,7 @@ object BingoScanner {
 
     private const val WIDTH = 540f
     private const val EDGE_CAP = 40
+    private const val ROW_EDGE = 12
     /** De rigtige plader giver 33–39; andre skærme højst 26. */
     private const val MIN_FIT = 29f
     /** Så meget dårligere end det bedste net må et nabo-net passe. */

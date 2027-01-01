@@ -42,6 +42,32 @@ object HeroScanner {
         val w = px.width; val h = px.height
         val y0 = (h * 0.42f).toInt(); val y1 = (h * 0.90f).toInt()
         val x0 = (w * 0.05f).toInt(); val x1 = (w * 0.95f).toInt()
+        val effW = minOf(w.toFloat(), h * 9f / 16f)
+        val minW = (effW * 0.14f).toInt(); val maxW = (effW * 0.30f).toInt()
+        val out = IntArray(4 * 64)
+        val n = if (Native.on && x1 > x0 && y1 > y0) Native.boxes(px.argb, w, h, x0, y0, x1, y1, minW, maxW, out) else -2
+        val boxes = when (n) {
+            -1 -> return null   // intet bord
+            -2 -> boxes(px, x0, y0, x1, y1, minW, maxW, scratch) ?: return null
+            else -> MutableList(n) { Box(out[it * 4], out[it * 4 + 1], out[it * 4 + 2], out[it * 4 + 3]) }
+        }
+        // Kortets inderramme kan ligne et kort for sig.
+        boxes.removeAll { a -> boxes.any { it !== a && a.x > it.l && a.x < it.r && a.y > it.t && a.y < it.b && a.w * a.h < it.w * it.h } }
+        if (boxes.size < 2) return null
+        val cw = boxes.map { it.w }.sorted()[(boxes.size - 1) / 2].toFloat()
+        val ch = boxes.map { it.h }.sorted()[(boxes.size - 1) / 2].toFloat()
+        // Den gule kant gør ét kort lidt større end de andre. Resten (fx nedtællingens tal) er ikke kort.
+        val t = grid(px, boxes.filter { abs(it.w - cw) <= cw * 0.2f && abs(it.h - ch) <= ch * 0.2f }.map { it.x + x0 to it.y + y0 }, cw, ch, w, effW) ?: return null
+        if (!clearBelow(px, t)) return null
+        val gold = List(t.size) { goldEdge(px, t, it) }
+        val best = gold.indices.maxByOrNull { gold[it] }!!
+        val second = gold.filterIndexed { i, _ -> i != best }.max()
+        return Found(t, if (gold[best] > 0.6f && second < 0.35f) best else -1)
+    }
+
+    /** Kortstore ting, der ikke er bord. Null, når der slet ikke er noget bord. */
+    private fun boxes(px: Pixels, x0: Int, y0: Int, x1: Int, y1: Int, minW: Int, maxW: Int, scratch: Scratch?): MutableList<Box>? {
+        val w = px.width; val h = px.height
         val bw = x1 - x0; val bh = y1 - y0
         val size = bw * bh
         val seen = if (scratch != null) {
@@ -60,7 +86,6 @@ object HeroScanner {
             if (scratch.stack.size < size) scratch.stack = IntArray(size)
             scratch.stack
         } else IntArray(size)
-        val effW = minOf(w.toFloat(), h * 9f / 16f)
         for (start in 0 until size) {
             if (seen[start]) continue
             val box = Box(bw, bh, 0, 0); var n = 0
@@ -74,20 +99,9 @@ object HeroScanner {
                 if (y > 0 && !seen[i - bw]) { seen[i - bw] = true; stack[n++] = i - bw }
                 if (y < bh - 1 && !seen[i + bw]) { seen[i + bw] = true; stack[n++] = i + bw }
             }
-            if (box.w in (effW * 0.14f).toInt()..(effW * 0.30f).toInt() && box.h * 100 in box.w * 112..box.w * 155) boxes += box
+            if (box.w in minW..maxW && box.h * 100 in box.w * 112..box.w * 155) boxes += box
         }
-        // Kortets inderramme kan ligne et kort for sig.
-        boxes.removeAll { a -> boxes.any { it !== a && a.x > it.l && a.x < it.r && a.y > it.t && a.y < it.b && a.w * a.h < it.w * it.h } }
-        if (boxes.size < 2) return null
-        val cw = boxes.map { it.w }.sorted()[(boxes.size - 1) / 2].toFloat()
-        val ch = boxes.map { it.h }.sorted()[(boxes.size - 1) / 2].toFloat()
-        // Den gule kant gør ét kort lidt større end de andre. Resten (fx nedtællingens tal) er ikke kort.
-        val t = grid(px, boxes.filter { abs(it.w - cw) <= cw * 0.2f && abs(it.h - ch) <= ch * 0.2f }.map { it.x + x0 to it.y + y0 }, cw, ch, w, effW) ?: return null
-        if (!clearBelow(px, t)) return null
-        val gold = List(t.size) { goldEdge(px, t, it) }
-        val best = gold.indices.maxByOrNull { gold[it] }!!
-        val second = gold.filterIndexed { i, _ -> i != best }.max()
-        return Found(t, if (gold[best] > 0.6f && second < 0.35f) best else -1)
+        return boxes
     }
 
     /**

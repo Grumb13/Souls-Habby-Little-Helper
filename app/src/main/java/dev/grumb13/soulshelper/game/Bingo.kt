@@ -40,6 +40,13 @@ object Bingo {
         val left = OPENED - k
         // Linjerne udtrykt i de lukkede felter. En færdig linje bliver 0 og tæller derfor altid med.
         val lines = IntArray(LINES.size) { l -> free.indices.sumOf { i -> if (LINES[l] shr free[i] and 1 == 1) 1 shl i else 0 } }
+        if (Native.on) {
+            val out = IntArray(free.size)
+            when (Native.bingo(lines, free.size, left, goal == Goal.CHEST_4, { cancelled() }, out)) {
+                1 -> return best(free) { Float.fromBits(out[it]) }
+                0 -> return null
+            }
+        }
         val full = (1 shl free.size) - 1
         val value = FloatArray(1 shl free.size)
         for (m in full downTo 0) {
@@ -65,9 +72,13 @@ object Bingo {
             }
             value[m] = if (j % 2 == 0) best else sum / (free.size - j)
         }
+        return best(free) { value[1 shl it] }
+    }
+
+    private inline fun best(free: List<Int>, value: (Int) -> Float): Advice {
         var pick = 0
-        for (i in free.indices) if (value[1 shl i] > value[1 shl pick] + 1e-7f) pick = i
-        return Advice(free[pick], value[1 shl pick])
+        for (i in free.indices) if (value(i) > value(pick) + 1e-7f) pick = i
+        return Advice(free[pick], value(pick))
     }
 
     private fun d4(i: Int, sym: Int): Int {

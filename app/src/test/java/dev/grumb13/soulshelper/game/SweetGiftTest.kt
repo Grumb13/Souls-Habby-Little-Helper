@@ -203,4 +203,76 @@ class SweetGiftTest {
         t.onReading(b.copy(swapsLeft = 1))
         assertEquals("læst to gange", 1, t.onReading(b.copy(swapsLeft = 1)))
     }
+
+    private val golden = SweetGift.Board(listOf(0, 0, 1, 2, 3, 4), listOf(0, 1, 2, 3, 4, 2), 0L, mask(2 to 0, 2 to 5, 5 to 4, 5 to 5), isGolden = true)
+
+    @Test fun favoriteGetsTheBestPlaceAndNothingElseChangesWithoutOne() {
+        val any = SweetGift.solve(golden)
+        assertEquals(null, any.pickAfter)
+        for (i in 0 until SweetGift.CELLS) if (golden.golds and SweetGift.bit(i) != 0L) {
+            val p = SweetGift.solve(golden, favorite = i)
+            assertEquals("felt $i", 4 / 36.0, p.pickAfter!!, 1e-9)
+            assertEquals(golden.cellProb(i), p.pickBefore!!, 1e-9)
+            assertTrue("$i: kan ikke slå planen uden favorit på guld", p.goldAfter <= any.goldAfter + 1e-9)
+            // Efter første bytte regnes der om med favoritten på sin nye plads; slutresultatet må ikke falde.
+            val s = p.nextSwap!!
+            val rest = SweetGift.solve(golden.withSwap(s.from, s.to), 1, favorite = SweetGift.moved(i, s.from, s.to))
+            assertEquals(p.pickAfter!!, rest.pickAfter!!, 1e-9); assertEquals(p.goldAfter, rest.goldAfter, 1e-9)
+        }
+    }
+
+    @Test fun favoriteMayTradePlacesWithAnotherGoldTile() {
+        val b = golden.copy(golds = mask(0 to 2, 0 to 5, 1 to 2, 1 to 5))           // alle de bedste pladser er guld
+            .withSwap(SweetGift.cell(1, 5), SweetGift.cell(5, 0)).withSwap(SweetGift.cell(5, 1), SweetGift.cell(1, 2))
+        val full = b.copy(golds = b.golds or mask(1 to 2, 1 to 5))
+        val p = SweetGift.solve(full, 1, favorite = SweetGift.cell(5, 0))
+        assertEquals(SweetGift.cell(5, 0), p.nextSwap!!.from)
+        assertEquals(4 / 36.0, p.pickAfter!!, 1e-9); assertEquals("ingen guld tabt", p.goldBefore, p.goldAfter, 1e-9)
+    }
+
+    private fun heroes(cells: List<Int>, colors: List<Int>) = SweetHeroes(1, colors.map { intArrayOf(it) }, colors.map { c -> IntArray(12) { c } }, cells)
+
+    @Test fun previewChecksThePicturesEvenWhenTheGoldMaskIsUnchanged() {
+        val cells = listOf(12, 17, 34, 35)
+        val swap = SweetGift.Swap(12, 17)
+        fun preview(at: List<Int>) = golden.preview(golden, swap, cells, at)
+        assertEquals(SweetGift.Preview.UNCHANGED, preview(cells))
+        assertEquals(SweetGift.Preview.MATCH, preview(listOf(17, 12, 34, 35)))
+        assertEquals(SweetGift.Preview.OTHER, preview(listOf(12, 17, 35, 34)))
+        val next = golden.withSwap(12, 2)
+        assertEquals(SweetGift.Preview.MATCH, golden.preview(next, SweetGift.Swap(12, 2), null, null))
+        assertEquals(SweetGift.Preview.OTHER, golden.preview(next, null, null, null))
+    }
+
+    @Test fun changingFavoriteKeepsTheRoundAndAnyClearsTheChoice() {
+        val h = heroes(listOf(12, 17, 34, 35), listOf(10, 80, 150, 220))
+        h.choose(1)
+        h.askAgain()
+        assertFalse(h.asked)
+        assertEquals(17, h.pickCell)
+        h.choose(3)
+        assertEquals(35, h.pickCell)
+        h.askAgain()
+        h.choose(-1)
+        assertTrue(h.asked)
+        assertEquals(-1, h.pickCell)
+        assertEquals(SweetGift.solve(golden), SweetGift.solve(golden, favorite = h.pickCell))
+    }
+
+    @Test fun tradingTwoGoldTilesCountsAsASwap() {
+        val t = SweetGiftTracker(); val b = golden.copy(bar = SweetGift.BarState.CAN_SWAP)
+        assertEquals(2, t.update(b)); assertEquals(2, t.update(b)); assertEquals(1, t.update(b, shifted = true)); assertEquals(1, t.update(b))
+    }
+
+    @Test fun picturesAreFollowedWhenTheyMove() {
+        val h = heroes(listOf(3, 9, 20, 30), listOf(10, 80, 150, 220)); h.choose(2)
+        assertEquals("stille, med lidt støj", h.cells, h.locate(heroes(listOf(3, 9, 20, 30), listOf(18, 75, 160, 212))))
+        val at = h.locate(heroes(listOf(3, 9, 20, 30), listOf(10, 220, 150, 80)))     // to guldfelter byttet: samme bræt at se på
+        assertEquals(listOf(3, 30, 20, 9), at)
+        h.moveTo(h.locate(heroes(listOf(1, 3, 9, 30), listOf(150, 10, 80, 220)))!!)
+        assertEquals("favoritten følger med", 1, h.pickCell)
+        assertEquals("andre præmier", null, h.locate(heroes(listOf(1, 3, 9, 30), listOf(255, 255, 0, 0))))
+        val same = heroes(listOf(3, 9, 20, 30), listOf(50, 50, 50, 50))
+        assertEquals("ens billeder ligger stille", same.cells, same.locate(heroes(listOf(3, 9, 20, 30), listOf(50, 50, 50, 50))))
+    }
 }

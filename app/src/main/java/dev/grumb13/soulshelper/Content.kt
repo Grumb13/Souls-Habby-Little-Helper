@@ -153,7 +153,7 @@ object Content {
                 Section("How it chooses", "Candies and cookies that are there several times win more often. It finds up to two swaps that give the best chance of at least one gate."),
                 Section("On the screen", "Two tiles with white dots and a line between them: swap those two. The card shows the chance before and after."),
                 Section("When it updates", "After every swap, and on the next board."),
-                Section("Golden Board", "There are no gates here, so it goes for the gold tiles. In Tools you can choose gold tiles on the normal board too."),
+                Section("Golden Board", "There are no gates here, so it goes for the gold tiles. Tap the reward you want most on the card, and it gets the best place first. Any treats all four the same. In Tools you can choose gold tiles on the normal board too."),
             ) + helperCommon, preview = ToolId.SWEET),
             GuideTab("Guide", listOf(
                 Section("How it works", "One Heart Coin gives two draws: a candy from the top and a cookie from the left. You get the reward where they cross."),
@@ -177,7 +177,10 @@ object Content {
                 Section("Goal", "Show where the hero card ends up."),
                 Section("When to start", "Before the round. Allow screen recording for the entire screen. The pictures stay on your phone and are never saved, and recording stops with the helper."),
                 Section("What it reads", "A live screen recording, because a swap takes only 0.2 to 0.3 seconds."),
-                Section("How it follows", "It doesn't work with chances. For each swap it sees which two places become empty, and follows the hero card."),
+                Section("How can it tell identical cards apart?", "It watches the places, not the backs. The gold border shows where the hero starts. When two cards move, the lighter table shows through at both places. Even if the cards overlap, the helper can see which places they left."),
+                Section("An example", "If the hero starts at 2 and cards 2 and 6 swap, the hero is now at 6. A swap between 1 and 3 leaves it at 6. This assumes the two cards actually trade places."),
+                Section("Can it lose track?", "Yes. A missed frame or a notification can hide a swap. The helper checks the timing and number of swaps, but even a confident answer can be wrong. Use the slowest speed."),
+                Section("See it in Practice Mode", "Open How it works above the board. The small diagram shows the swaps the helper detected, not the answer from the practice board."),
                 Section("On the screen", "No marks while the cards move. At the end the hero card gets a glowing frame: blue when the helper is sure, orange when it is a guess."),
             ) + helperCommon.take(1), preview = ToolId.HERO),
             GuideTab("Guide", listOf(

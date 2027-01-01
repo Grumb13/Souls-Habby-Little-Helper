@@ -60,6 +60,12 @@ jobs:
           fi
           echo "Tag $GITHUB_REF_NAME matches versionName $name, versionCode $code (previous tag: ${prev:-none})."
 
+      - name: Set up Rust and Android NDK
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android,x86_64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
       # Tests that need the game's screenshots are skipped: the images are not in the repo.
       - name: Run unit tests
         run: ./gradlew --no-daemon -Pfull testDebugUnitTest
@@ -103,6 +109,12 @@ jobs:
             VERSION="snapshot-$(git rev-parse --short HEAD)"
           fi
           mkdir -p release-assets
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            cp "releases/$VERSION.md" release-assets/notes.md
+          fi
+          for abi in arm64-v8a x86_64; do
+            unzip -tq app/build/outputs/apk/release/app-release.apk "lib/$abi/libsouls_pixels.so"
+          done
           cp app/build/outputs/apk/release/app-release.apk "release-assets/SoulsHelper_${VERSION}.apk"
           (cd release-assets && sha256sum "SoulsHelper_${VERSION}.apk" > "SoulsHelper_${VERSION}.apk.sha256")
 
@@ -133,4 +145,4 @@ jobs:
           files: |
             release-assets/*.apk
             release-assets/*.sha256
-          generate_release_notes: true
+          body_path: release-assets/notes.md

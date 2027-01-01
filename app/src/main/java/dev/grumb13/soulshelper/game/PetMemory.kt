@@ -84,18 +84,23 @@ class PetMemory {
             val restarted = played && (done.size < clear * 2 - 4 || faces.count { it != null } < clear * 2 - 4)
             if (moved || other || restarted) { forget(); played = false }
             check = false   // enten passer pladen, eller også er den lige lært forfra
-            for (i in idx) if (!sure[i]) { faces[i] = cards[i]; sure[i] = true }
+            // Så længe kortene ligger åbne, huskes det tydeligste billede: det første kan være taget med nedtællingstallet over.
+            val clearer = idx.filter { i -> val a = faces[i]; val b2 = faces[seen[i]]
+                !sure[i] || (!played && a != null && b2 != null && cards[i].wholeDistance(cards[seen[i]]) < a.wholeDistance(b2)) }
+            for (i in clearer) { faces[i] = cards[i]; sure[i] = true }
             if (!played && partners().all { it >= 0 } && sure.all { it }) locked = true
             if (!played) return state(Phase.LOOK, cards.indices.toSet(), cards)
-            if (clear * 2 == cards.size) { done.addAll(cards.indices); return state(Phase.DONE, cards.indices.toSet(), cards) }
+            if (clear * 2 == cards.size) { done.addAll(cards.indices); confirmed.addAll(cards.indices); return state(Phase.DONE, cards.indices.toSet(), cards) }
         }
         if (b == null) return state(if (faces.any { it != null }) Phase.LOOK else Phase.WAITING, emptySet(), cards)
 
         // Fire pladser, der bliver tomme uden at være fjernede par: runden er slut, og kortene deles ud på ny.
         val empty = cards.indices.filter { cards[it].flat && stable(it) && !isBack[it] }
+        gone += empty.filter { it in done }
+        // Hele rækker uden kort, mens en anden række er urørt, er et vindue eller en notifikation: glem intet, og lær intet.
+        if (faces.any { it != null } && rowGone(empty.toSet()) && rows().any { r -> r.none { it in empty && it !in gone } }) return passing()
         if (faces.any { it != null } && empty.count { it !in gone } >= 4) { newRound(); dealing = true }
         // Et fundet par, spillet fjerner, tømmer højst få pladser ad gangen.
-        gone += empty.filter { it in done }
         if (dealing) { if (empty.isNotEmpty()) return state(Phase.WAITING, emptySet(), cards); dealing = false }
         val open = cards.indices.filterTo(HashSet()) { !isBack[it] }
         if (cards.indices.count { isBack[it] && stable(it) } >= 10) down = true
@@ -144,7 +149,7 @@ class PetMemory {
             !cards[it].flat && it !in done && faces[it]?.sameMotif(cards[it]) != true &&
                 !foundBefore(it) && !matchEffect(it)
         }
-        if (strange.size > MAX_STRANGE && !(locked && anyBack)) {
+        if (strange.size > MAX_STRANGE && (!(locked && anyBack) || rows().any { r -> strange.containsAll(r) })) {
             return passing()
         }
         strangeRuns = 0
@@ -178,6 +183,11 @@ class PetMemory {
         return state(if (done.size == cards.size) Phase.DONE else Phase.PLAY, open, cards)
     }
 
+    private fun rows() = faces.indices.chunked(PetGrid.COLS)
+
+    /** Er en hel række tom, uden at det kan være fundne par? */
+    private fun rowGone(empty: Set<Int>) = rows().any { r -> empty.containsAll(r) && r.count { it !in done } >= 3 }
+
     /**
      * Et fundet par bliver ikke vendt om. Sker det for ét par (stabilt), var det ikke et par: foreslå det ikke igen.
      * Sker det for flere på én gang, er det en ny runde.
@@ -186,7 +196,7 @@ class PetMemory {
         val partner = partners()
         val closed = done.filter { isBack[it] && stable(it) && partner[it] >= 0 }
             .map { minOf(it, partner[it]) to maxOf(it, partner[it]) }.toSet()
-        if (closed.count { it.first in confirmed } > 1) { forget(); return }
+        if (closed.count { it.first in confirmed } > 1) { newRound(); return }
         for (p in closed) {
             if (!locked || p.first in confirmed) rejected += p
             for (i in listOf(p.first, p.second)) { confirmed -= i; done -= i }

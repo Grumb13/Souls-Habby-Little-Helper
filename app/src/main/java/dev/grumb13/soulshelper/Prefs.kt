@@ -7,8 +7,8 @@ import dev.grumb13.soulshelper.collage.Crop
 import dev.grumb13.soulshelper.game.SavedGrid
 
 /** Indstillinger delt mellem appen og boble-tjenesten (samme proces, samme fil). */
-class Prefs(ctx: Context) {
-    val sp: SharedPreferences = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+class Prefs(ctx: Context, practice: Boolean = false) {
+    val sp: SharedPreferences = ctx.getSharedPreferences(if (practice) "practice" else "settings", Context.MODE_PRIVATE)
 
     var bubbleOn by flag("bubble_on", true)
     var onlySouls by flag("only_souls", true)

@@ -244,4 +244,24 @@ class SweetGiftScannerTest {
         assertEquals(SweetGift.BarState.LOCKED, locked!!.second.bar)
         assertEquals(0, SweetGift.solve(locked.second, maxSwaps = 2).swaps.size)
     }
+
+    /** De fire præmier på det rigtige Golden Board kan kendes fra hinanden, også i en anden størrelse og efter et bytte. */
+    @Test fun goldenRewardsAreToldApart() {
+        fun read(w: Int) = pixels("sweetgift_golden.png", w).let { px -> SweetGiftScanner.find(px)!!.let { (f, b) -> Triple(px, f.grid, b) } }
+        val (px, g, b) = read(1080)
+        val h = SweetGiftScanner.heroes(px, g, b)
+        assertEquals(4, h.pics.size); assertEquals(h.size * h.size, h.pics[0].size)
+        val (px2, g2, b2) = read(1440)
+        assertEquals(h.cells, h.locate(SweetGiftScanner.heroes(px2, g2, b2)))
+        // Byt om på to af billederne i selve skærmbilledet: brættet læses ens, men præmierne er flyttet.
+        val (i, j) = h.cells
+        val argb = px.argb.copyOf(); val r = (g.half * 0.95f).toInt()
+        for (dy in -r..r) for (dx in -r..r) {
+            val a = (g.y(i).toInt() + dy) * px.width + g.x(i).toInt() + dx
+            val c = (g.y(j).toInt() + dy) * px.width + g.x(j).toInt() + dx
+            argb[a] = px.argb[c]; argb[c] = px.argb[a]
+        }
+        val moved = SweetGiftScanner.heroes(Pixels(px.width, px.height, argb), g, b)
+        assertEquals(listOf(j, i) + h.cells.drop(2), h.locate(moved))
+    }
 }
