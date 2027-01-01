@@ -7,7 +7,7 @@ src=$(cd "$(dirname "$0")" && pwd)/pixels.rs
 android=${1:?mangler mappe til Android-udgaverne}
 host=${2:?mangler mappe til computerens udgave}
 shift 2
-cache=${SOULS_TOOLS:-$(dirname "$src")/../../../_tools-cache}
+cache=${SOULS_TOOLS:-$(dirname "$src")/../../../../Tools}
 
 case "$(uname -s)" in
     Darwin) os=apple-darwin ;;
