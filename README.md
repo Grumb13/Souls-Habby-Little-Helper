@@ -28,7 +28,7 @@ All 6 event tools run on your phone. Their logic was tested in **70,000+ simulat
 - **Lucky Puzzle:** Reads the 5×5 board, active block, and Hold slot. Every legal placement (active or swapped with Hold) is scored against a precomputed optimal table covering all future random blocks. Near the goal, the endgame is solved live, including when **Put in Hold** or **Flip All** (100 % mode) is cheaper.
 - **Magic Bingo:** Waits for two matching scans to confirm your turn, then evaluates every possible future sequence (your picks maximize, the game's random picks average). **Trade-off:** choosing **4-bingo chest** adds less than half a percentage point to your 4+ chance, but you miss the third bingo more often (5.3 % of boards instead of 3.3 %). *Most bingos* is the safest default.
 - **Mimic Capture:** Simulates the mimic's shortest paths to the edge on the 7×7 hex grid. Prioritizes a **guaranteed** trap that holds regardless of which tied shortest path the mimic chooses; only uses probability when no guaranteed pen exists.
-- **Sweet Gift:** Counts duplicate cakes (rows) and candies (columns) on the axes to compute exact draw odds, then exhaustively tests every 1- and 2-swap plan (< 3 ms), avoiding double-counting multiple Gates in the same group and showing the highest-impact swap first.
+- **Sweet Gift:** Counts duplicate cakes (rows) and candies (columns) on the axes to compute exact draw odds, then exhaustively tests every 1- and 2-swap plan (< 3 ms), avoiding double-counting multiple Gates in the same group and showing the highest-impact swap first. On a Golden Board, tap a hero picture to prioritise that hero, or choose **Any** for overall gold rewards. **Change** lets you pick again while swaps remain.
 - **Pet Memory:** Learns all 6 motifs during the countdown and automatically identifies the card back once flipped. Points to the next pair (or directly to the partner once you flip one) while ignoring overlays and brief interruptions.
 - **Find a Hero:** Locks onto the highlighted hero, measures card-back brightness, and tracks which two slots briefly expose the lighter table during each swap. If frames drop or swaps overlap ambiguously, it still shows its best guess, but marks it as *not sure*.
 
@@ -36,7 +36,26 @@ All 6 event tools run on your phone. Their logic was tested in **70,000+ simulat
 
 **Screenshot** isn't tied to an event. Take one picture of the game, or make a **team collage**: photograph up to 5 teams, with or without gear, and get them as one picture. You switch team in the game yourself and tap the camera; swap, retake, crop and share afterwards. Share it as one picture, or as one per team when there are many. Collage pictures are at most 2048 pixels on the longest side, so they are quick to send.
 
+**Practice** lets you try every event tool without opening the game.
+
 *More events will be added over time.*
+
+---
+
+## Speed
+
+Since 0.9.2, the heavy work runs in **Rust** instead of Kotlin. Measured on the same boards, Rust is **2 to 6 times faster**, and both gave the same answers every time.
+
+| Tool | Find the board | Read the board | Work out the best move (average) |
+|---|---|---|---|
+| **Lucky Puzzle** | 21.9 → **5.4 ms** | 1.64 → **0.31 ms** | 4.69 → **1.64 ms** |
+| **Pet Memory** | 49.9 → **10.5 ms** | 4.88 → **1.74 ms** | – |
+| **Magic Bingo** | 72.1 → **16.5 ms** | 10.2 → **4.1 ms** | 9.1 → **2.6 ms** |
+| **Mimic Capture** | 80.0 → **27.5 ms** | 12.2 → **5.0 ms** | 0.17 → **0.05 ms** |
+| **Sweet Gift** | 58.2 → **12.0 ms** | 10.5 → **4.3 ms** | 2.09 → **0.37 ms** |
+| **Find a Hero** | 1.17 → **0.57 ms** | – | – |
+
+Kotlin → Rust, lower is better. Median of three runs on an Android emulator, so your phone will show other times. The time Android takes to capture the screen is not included. All the numbers are in the [0.9.3 release notes](releases/v0.9.3.md).
 
 ---
 
@@ -58,12 +77,16 @@ Requires **Android 11 or newer**. There are two files, and both have the same fe
 | `_arm64.apk` | Almost every phone. Try this one first. |
 | `_arm32.apk` | Phones with 32-bit Android, such as Samsung Galaxy A02 and A11. Use it if the arm64 file will not install. |
 
-Use **Practice** to try a tool without opening the game. On a Sweet Gift Golden Board, tap a hero picture to prioritise that hero, or choose **Any** for overall gold rewards. **Change** lets you pick again while swaps remain.
+There is no file for x86_64 devices, such as some Chromebooks and emulators on a computer. They can use [0.9.2](../../releases/tag/v0.9.2) or build the app from the source code.
 
 1. Download and install the latest APK for your phone from [Releases](../../releases).
 2. Open the app → **Settings** → enable the **Accessibility Service**.
    - *Android 13+ tip:* if the toggle is greyed out, open **App info → ⋮ → Allow restricted settings** first.
 3. Set battery usage to **Unrestricted** so Android does not kill the floating bubble in the background.
+
+To update, install the new version on top of the old one. Your settings are kept.
+
+**Screen readers:** TalkBack can read and press the bubble. It says what a press does: open tools, close tools or stop the running tool.
 
 ---
 
