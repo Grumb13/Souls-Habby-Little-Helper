@@ -1,5 +1,6 @@
 package dev.grumb13.soulshelper
 
+import android.annotation.SuppressLint
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -32,6 +33,92 @@ import android.widget.TextView
 import dev.grumb13.soulshelper.game.Shape
 
 /** Designsystemet fra mockuppen (indigo, violet→blå→cyan), samlet ét sted. */
+
+private const val FONT_WEIGHT_BOLD = 700
+private const val FONT_WEIGHT_HEAVY = 800
+private const val COLOR_RGB_MASK = 0x00FFFFFF
+private const val FADE_MID_ALPHA = 0x99
+private const val FADE_MID_STOP = 0.52f
+private const val FADE_OPAQUE = 0xFF000000.toInt()
+private const val FADE_PARTLY = 0x99000000.toInt()
+private const val FADE_NEAR_CLEAR = 0x26000000
+private const val FADE_STOP_ONE = 0.35f
+private const val FADE_STOP_TWO = 0.68f
+private const val FADE_STOP_THREE = 0.86f
+private const val TEXT_LINE_SPACING = 1.25f
+private const val BADGE_BG_ALPHA = 0x24
+private const val ICON_TILE_FILL = 0.56f
+private const val TEXT_SIZE_SMALL = 12f
+private const val TEXT_SIZE_BODY = 13.5f
+private const val TOUCH_TARGET_DP = 44
+private const val SMALL_SIDE_PAD_DP = 12
+private const val SIDE_PAD_DP = 16
+private const val RADIUS_SMALL_DP = 11f
+private const val RADIUS_BODY_DP = 14f
+private const val DANGER_BG_ALPHA = 0x1F
+private const val NEUTRAL_BG_ALPHA = 0x12FFFFFF
+private const val PRESSED_OVERLAY = 0x33FFFFFF
+private const val WHITE = 0xFFFFFFFF.toInt()
+private const val CHIP_PAD_DP = 3
+private const val CHIP_BG = 0x59000000
+private const val RADIUS_CHIP_DP = 13f
+private const val SUBTLE_STROKE = 0x0DFFFFFF
+private const val RADIUS_SELECTED_DP = 10f
+private const val CHIP_SIDE_PAD_DP = 10
+private const val ICON_WIDTH_DP = 44f
+private const val ICON_HEIGHT_DP = 26f
+private const val ICON_BUTTON_DP = 48
+private const val ICON_INSET_DP = 3f
+private const val ROW_TOUCH_DP = 48
+private const val ROW_VERTICAL_PAD_DP = 6
+private const val TEXT_SIZE_TITLE = 13f
+private const val EVENT_ROW_MIN_DP = 56
+private const val EVENT_ICON_SIZE_DP = 32
+private const val RADIUS_EVENT_ICON_DP = 10f
+private const val BANNER_ROW_MIN_DP = 62
+private const val ROW_END_PAD_DP = 8
+private const val BANNER_FADE_ALPHA = 0x40
+private const val RADIUS_BANNER_DP = 12f
+private const val BANNER_ICON_SIZE_DP = 40
+private const val BANNER_ICON_START_DP = 22
+private const val BANNER_TEXT_START_DP = 84
+private const val CARD_TEXT_START_DP = 22
+private const val PLAIN_TEXT_START_DP = 12
+private const val TEXT_SIZE_CAPTION = 10.5f
+private const val TEXT_SIZE_SUB = 11f
+private const val IDLE_ALPHA_SLIDER_MAX = 70
+private const val IDLE_ALPHA_MIN = 30
+private const val SLIDER_WIDTH_DP = 130
+private const val RADIUS_SETTINGS_CARD_DP = 16f
+private const val CARD_STROKE = 0x0AFFFFFF
+private const val CARD_SIDE_PAD_DP = 12
+private const val CHEVRON_SIZE_DP = 20
+private const val ROTATED_HALF = 180f
+private const val CHEVRON_START_DP = 8
+private const val HEAD_RIPPLE = 0x1FFFFFFF
+private const val RADIUS_THUMB_DP = 12f
+private const val CHEVRON_ANIM_MS = 200L
+private const val EXPAND_ANIM_MS = 220L
+private const val CAPTION_LETTER_SPACING = 0.1f
+private const val CAPTION_SIDE_PAD_DP = 6
+private const val CAPTION_TOP_PAD_DP = 16
+private const val RADIUS_GUIDE_CARD_DP = 18f
+private const val GUIDE_SIDE_PAD_DP = 14
+private const val GUIDE_VERTICAL_PAD_DP = 12
+private const val TEXT_SIZE_GUIDE_BODY = 12.5f
+private const val GUIDE_BODY_COLOR = 0xFFC3C0DE.toInt()
+private const val GUIDE_BODY_TOP_PAD_DP = 5
+private const val ALPHA_SHIFT = 24
+private const val LAYOUT_WRAP_CONTENT = -2
+private const val GUIDE_CARD_GAP_DP = 8
+private const val CELL_GAP_DP = 3f
+private const val CELL_COUNT = 3
+private const val CELL_GAPS_TOTAL = 6
+private const val CELL_RADIUS_DP = 5f
+private const val ON_TILE_COLOR = 0x8C7B5CFF.toInt()
+
+// Ui.x kaldes fra HelperService, MainActivity, PracticePanel og flere filer, så funktionerne bliver i Ui.
+@Suppress("TooManyFunctions")
 object Ui {
     const val BG = 0xFF0B0B1A.toInt()
     // Helt uigennemsigtige: selv 4 % gennemsigtighed lader spillets lyse tekst skinne igennem.
@@ -53,10 +140,10 @@ object Ui {
     fun Context.dp(v: Float) = v * resources.displayMetrics.density
     fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    val BOLD: Typeface = Typeface.create(Typeface.DEFAULT, 700, false)
-    val HEAVY: Typeface = Typeface.create(Typeface.DEFAULT, 800, false)
+    val BOLD: Typeface = Typeface.create(Typeface.DEFAULT, FONT_WEIGHT_BOLD, false)
+    val HEAVY: Typeface = Typeface.create(Typeface.DEFAULT, FONT_WEIGHT_HEAVY, false)
 
-    fun withAlpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
+    fun withAlpha(c: Int, a: Int) = (c and COLOR_RGB_MASK) or (a shl ALPHA_SHIFT)
 
     fun rounded(ctx: Context, color: Int, radiusDp: Float, strokeColor: Int = 0, strokeDp: Float = 1f) =
         GradientDrawable().apply {
@@ -78,12 +165,15 @@ object Ui {
      * Kort-baggrund med spejlvendt bannerbillede til venstre, der fader sømløst ud i [bgColor] mod højre.
      * Faden slutter altid før billedets højre kant, så der aldrig opstår en skarp overgang.
      */
+    @Suppress("LongParameterList")   // kaldes fra OrbitWheelView og MainActivity med faste parametre
     fun bannerCard(ctx: Context, res: Int?, bgColor: Int, radiusDp: Float, strokeColor: Int = 0, strokeDp: Float = 1f,
                    fadeStart: Float = 0.28f, fadeEnd: Float = 0.94f, bgFadeFrom: Float = -1f): Drawable {
         // [bgFadeFrom] >= 0: hele kortet (også baggrunden) fader til gennemsigtigt fra den andel af bredden mod højre.
         // [res] null: kun baggrunden (pille uden billede, fx med et ikon ovenpå).
         val bmp = res?.let { bitmap(ctx, it) }
-        val mask = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN) }
+        val mask = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
+        }
         val r = ctx.dp(radiusDp)
         val sw = if (strokeColor != 0) ctx.dp(strokeDp).coerceAtLeast(1f) else 0f
         return object : Drawable() {
@@ -129,11 +219,11 @@ object Ui {
                     val span = minOf(drawW, rect.width())
                     val x0 = rect.left + span * fadeStart
                     val x1 = rect.left + span * fadeEnd
-                    val clear = bgColor and 0x00FFFFFF
-                    val mid = withAlpha(bgColor, 0x99)
+                    val clear = bgColor and COLOR_RGB_MASK
+                    val mid = withAlpha(bgColor, FADE_MID_ALPHA)
                     p.color = 0xFF000000.toInt()
                     p.shader = LinearGradient(x0, 0f, x1.coerceAtLeast(x0 + 1f), 0f,
-                        intArrayOf(clear, mid, bgColor), floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP)
+                        intArrayOf(clear, mid, bgColor), floatArrayOf(0f, FADE_MID_STOP, 1f), Shader.TileMode.CLAMP)
                     c.drawRect(x0, rect.top, rect.right, rect.bottom, p)
                     p.shader = null
                 }
@@ -143,8 +233,8 @@ object Ui {
                     val f0 = rect.left + rect.width() * bgFadeFrom
                     mask.shader = LinearGradient(f0, 0f, rect.right, 0f,
                         // Helt gennemsigtig før kanten, så den runde ende aldrig anes.
-                        intArrayOf(0xFF000000.toInt(), 0x99000000.toInt(), 0x26000000, 0x00000000),
-                        floatArrayOf(0f, 0.35f, 0.68f, 0.86f), Shader.TileMode.CLAMP)
+                        intArrayOf(FADE_OPAQUE, FADE_PARTLY, FADE_NEAR_CLEAR, 0x00000000),
+                        floatArrayOf(0f, FADE_STOP_ONE, FADE_STOP_TWO, FADE_STOP_THREE), Shader.TileMode.CLAMP)
                     c.drawRect(rect, mask)
                     c.restore()   // laget
                 }
@@ -168,7 +258,7 @@ object Ui {
     fun text(ctx: Context, s: CharSequence, sp: Float, color: Int = ON, face: Typeface? = null) = TextView(ctx).apply {
         text = s; textSize = sp; setTextColor(color); face?.let { typeface = it }
         includeFontPadding = false
-        setLineSpacing(0f, 1.25f)
+        setLineSpacing(0f, TEXT_LINE_SPACING)
     }
 
     fun icon(ctx: Context, res: Int, color: Int, sizeDp: Int) = ImageView(ctx).apply {
@@ -177,55 +267,80 @@ object Ui {
     }
 
     /** Lille rundet flise med et farvet ikon (som i mockuppen). */
-    fun iconTile(ctx: Context, res: Int, color: Int, sizeDp: Int = 36, radiusDp: Float = 11f): View = FrameLayout(ctx).apply {
-        background = rounded(ctx, withAlpha(color, 0x24), radiusDp)
+    fun iconTile(
+        ctx: Context,
+        res: Int,
+        color: Int,
+        sizeDp: Int = 36,
+        radiusDp: Float = 11f
+    ): View = FrameLayout(ctx).apply {
+        background = rounded(ctx, withAlpha(color, BADGE_BG_ALPHA), radiusDp)
+        val side = ctx.dp(sizeDp * ICON_TILE_FILL).toInt()
         addView(ImageView(ctx).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(color) },
-            FrameLayout.LayoutParams(ctx.dp(sizeDp * 0.56f).toInt(), ctx.dp(sizeDp * 0.56f).toInt(), Gravity.CENTER))
+            FrameLayout.LayoutParams(side, side, Gravity.CENTER))
         layoutParams = LinearLayout.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp))
     }
 
     fun vertical(ctx: Context) = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    fun horizontal(ctx: Context) = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    fun horizontal(ctx: Context) = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
 
-    fun lp(w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT, weight: Float = 0f) =
+    fun lp(
+        w: Int = ViewGroup.LayoutParams.MATCH_PARENT,
+        h: Int = ViewGroup.LayoutParams.WRAP_CONTENT,
+        weight: Float = 0f
+    ) =
         LinearLayout.LayoutParams(w, h, weight)
 
     /** Knap. [kind]: "pri" (gradient), "sec" (diskret), "danger" (rød). */
-    fun button(ctx: Context, label: String, kind: String = "pri", small: Boolean = false, onClick: () -> Unit) =
-        text(ctx, label, if (small) 12f else 13.5f, if (kind == "danger") RED else ON, HEAVY).apply {
+    fun button(
+        ctx: Context, label: String, kind: String = "pri", small: Boolean = false, onClick: () -> Unit
+    ): TextView {
+        val size = if (small) TEXT_SIZE_SMALL else TEXT_SIZE_BODY
+        val fg = if (kind == "danger") RED else ON
+        return text(ctx, label, size, fg, HEAVY).apply {
             gravity = Gravity.CENTER
-            minHeight = ctx.dp(44)
+            minHeight = ctx.dp(TOUCH_TARGET_DP)
             isFocusable = true
-            setPadding(ctx.dp(if (small) 12 else 16), 0, ctx.dp(if (small) 12 else 16), 0)
+            val sidePad = ctx.dp(if (small) SMALL_SIDE_PAD_DP else SIDE_PAD_DP)
+            setPadding(sidePad, 0, sidePad, 0)
             background = when (kind) {
-                "pri" -> gradient(ctx, if (small) 11f else 14f)
-                "danger" -> rounded(ctx, withAlpha(RED, 0x1F), if (small) 11f else 14f)
-                else -> rounded(ctx, 0x12FFFFFF, if (small) 11f else 14f)
+                "pri" -> gradient(ctx, if (small) RADIUS_SMALL_DP else RADIUS_BODY_DP)
+                "danger" -> rounded(ctx, withAlpha(RED, DANGER_BG_ALPHA),
+                    if (small) RADIUS_SMALL_DP else RADIUS_BODY_DP)
+                else -> rounded(ctx, NEUTRAL_BG_ALPHA, if (small) RADIUS_SMALL_DP else RADIUS_BODY_DP)
             }
             isClickable = true
-            foreground = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, rounded(ctx, 0xFFFFFFFF.toInt(), if (small) 11f else 14f))
+            foreground = RippleDrawable(
+                ColorStateList.valueOf(PRESSED_OVERLAY),
+                null,
+                rounded(ctx, WHITE, if (small) RADIUS_SMALL_DP else RADIUS_BODY_DP)
+            )
             setOnClickListener { onClick() }
         }
+    }
 
     /** Segmenteret valg (fx 80 % / Full). */
     fun segmented(ctx: Context, options: List<String>, selected: Int, onPick: (Int) -> Unit): LinearLayout {
         val row = horizontal(ctx).apply {
-            setPadding(ctx.dp(3), ctx.dp(3), ctx.dp(3), ctx.dp(3))
-            background = rounded(ctx, 0x59000000, 13f, 0x0DFFFFFF)
+            setPadding(ctx.dp(CHIP_PAD_DP), ctx.dp(CHIP_PAD_DP), ctx.dp(CHIP_PAD_DP), ctx.dp(CHIP_PAD_DP))
+            background = rounded(ctx, CHIP_BG, RADIUS_CHIP_DP, SUBTLE_STROKE)
         }
         fun paint(sel: Int) {
             for (i in 0 until row.childCount) {
                 val t = row.getChildAt(i) as TextView
                 t.isSelected = i == sel
-                t.background = if (i == sel) gradient(ctx, 10f) else null
+                t.background = if (i == sel) gradient(ctx, RADIUS_SELECTED_DP) else null
                 t.setTextColor(if (i == sel) 0xFFFFFFFF.toInt() else MUTED)
             }
         }
         options.forEachIndexed { i, o ->
-            row.addView(text(ctx, o, 12f, MUTED, HEAVY).apply {
-                gravity = Gravity.CENTER; minWidth = ctx.dp(44); minHeight = ctx.dp(44)
+            row.addView(text(ctx, o, TEXT_SIZE_SMALL, MUTED, HEAVY).apply {
+                gravity = Gravity.CENTER; minWidth = ctx.dp(TOUCH_TARGET_DP); minHeight = ctx.dp(TOUCH_TARGET_DP)
                 isFocusable = true
-                setPadding(ctx.dp(10), 0, ctx.dp(10), 0)
+                setPadding(ctx.dp(CHIP_SIDE_PAD_DP), 0, ctx.dp(CHIP_SIDE_PAD_DP), 0)
                 setOnClickListener { paint(i); onPick(i) }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
@@ -234,14 +349,17 @@ object Ui {
     }
 
     /** Kontakt (on/off), tegnet i appens stil. */
+    @SuppressLint("ViewConstructor")
     class Switch(ctx: Context, on: Boolean, private val onChange: (Boolean) -> Unit) : View(ctx) {
         var on = on
             set(v) { field = v; stateDescription = if (v) "On" else "Off"; invalidate() }
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val grad = LinearGradient(0f, 0f, ctx.dp(44f), ctx.dp(26f), GRAD, null, Shader.TileMode.CLAMP)
+        private val grad = LinearGradient(
+            0f, 0f, ctx.dp(ICON_WIDTH_DP), ctx.dp(ICON_HEIGHT_DP), GRAD, null, Shader.TileMode.CLAMP
+        )
 
         init {
-            layoutParams = LinearLayout.LayoutParams(ctx.dp(48), ctx.dp(48))
+            layoutParams = LinearLayout.LayoutParams(ctx.dp(ICON_BUTTON_DP), ctx.dp(ICON_BUTTON_DP))
             isFocusable = true
             stateDescription = if (on) "On" else "Off"
             setOnClickListener { this.on = !this.on; onChange(this.on) }
@@ -255,91 +373,144 @@ object Ui {
         }
 
         override fun onDraw(c: Canvas) {
-            val h = context.dp(26f); val w = context.dp(44f)
+            val h = context.dp(ICON_HEIGHT_DP); val w = context.dp(ICON_WIDTH_DP)
             c.save(); c.translate((width - w) / 2f, (height - h) / 2f)
             p.shader = if (on) grad else null
             p.color = if (on) ON else 0xFF2A2848.toInt()
             c.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, p)
             p.shader = null
             p.color = if (on) 0xFFFFFFFF.toInt() else 0xFF8D8AB0.toInt()
-            val r = h / 2 - context.dp(3f)
+            val r = h / 2 - context.dp(ICON_INSET_DP)
             c.drawCircle(if (on) w - h / 2 else h / 2, h / 2, r, p)
             c.restore()
         }
     }
 
     /** Række med tekst (og evt. undertekst) til venstre og en kontrol til højre. */
-    fun row(ctx: Context, title: String, sub: String? = null, control: View? = null): LinearLayout = horizontal(ctx).apply {
-        minimumHeight = ctx.dp(48)
-        setPadding(0, ctx.dp(6), 0, ctx.dp(6))
+    fun row(
+        ctx: Context,
+        title: String,
+        sub: String? = null,
+        control: View? = null
+    ): LinearLayout = horizontal(ctx).apply {
+        minimumHeight = ctx.dp(ROW_TOUCH_DP)
+        setPadding(0, ctx.dp(ROW_VERTICAL_PAD_DP), 0, ctx.dp(ROW_VERTICAL_PAD_DP))
         val col = vertical(ctx)
-        col.addView(text(ctx, title, 13f))
-        sub?.let { col.addView(text(ctx, it, 12f, MUTED).apply { setPadding(0, ctx.dp(2), 0, 0) }) }
+        col.addView(text(ctx, title, TEXT_SIZE_TITLE))
+        sub?.let { col.addView(text(ctx, it, TEXT_SIZE_SMALL, MUTED).apply { setPadding(0, ctx.dp(2), 0, 0) }) }
         if (control is Switch && control.contentDescription == null) control.contentDescription = title
         addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         control?.let { addView(it) }
     }
 
+    /** Baggrunden til en event-række: bannerkortet, og uden banner en farvet gradient bag ikonet. */
+    private fun eventRowBackground(ctx: Context, ban: Int?, color: Int): Drawable {
+        val card = bannerCard(
+            ctx,
+            ban,
+            0xFF1A1838.toInt(),
+            TEXT_SIZE_SMALL,
+            withAlpha(color, BANNER_FADE_ALPHA),
+            fadeStart = 0.25f,
+            fadeEnd = 0.70f
+        )
+        if (ban != null) return card
+        return android.graphics.drawable.LayerDrawable(arrayOf(card,
+            android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(
+                withAlpha(color, BANNER_FADE_ALPHA),
+                withAlpha(color, 0),
+                withAlpha(color, 0)
+            )).apply {
+                cornerRadius = ctx.dp(RADIUS_BANNER_DP)
+            }))
+    }
+
     /** Række for et event med dets banner bag teksten (eller ikon, når appen er bygget uden bannere). */
-    fun eventRow(ctx: Context, e: Event, sub: String, control: View? = null): LinearLayout = row(ctx, e.name, sub, control).apply {
+    fun eventRow(
+        ctx: Context,
+        e: Event,
+        sub: String,
+        control: View? = null
+    ): LinearLayout = row(ctx, e.name, sub, control).apply {
         val ban = e.banner
         // Uden eget banner (Screenshot): samme kort som de andre, med ikonet midt på bannerets plads.
         // I en app helt uden bannere er alle rækker enkle ikonrækker.
         val card = ban != null || Content.tools.any { it.banner != null }
         if (!card) {
-            minimumHeight = ctx.dp(56)
-            addView(iconTile(ctx, e.icon, e.color, 32, 10f), 0)
+            minimumHeight = ctx.dp(EVENT_ROW_MIN_DP)
+            addView(iconTile(ctx, e.icon, e.color, EVENT_ICON_SIZE_DP, RADIUS_EVENT_ICON_DP), 0)
         } else {
-            minimumHeight = ctx.dp(62)
-            setPadding(0, ctx.dp(6), ctx.dp(8), ctx.dp(6))
-            background = bannerCard(ctx, ban, 0xFF1A1838.toInt(), 12f, withAlpha(e.color, 0x40), fadeStart = 0.25f, fadeEnd = 0.70f).let {
-                if (ban != null) it else android.graphics.drawable.LayerDrawable(arrayOf(it, android.graphics.drawable.GradientDrawable(
-                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(withAlpha(e.color, 0x40), withAlpha(e.color, 0), withAlpha(e.color, 0))).apply { cornerRadius = ctx.dp(12f) }))
+            minimumHeight = ctx.dp(BANNER_ROW_MIN_DP)
+            setPadding(0, ctx.dp(ROW_VERTICAL_PAD_DP), ctx.dp(ROW_END_PAD_DP), ctx.dp(ROW_VERTICAL_PAD_DP))
+            background = eventRowBackground(ctx, ban, e.color)
+            layoutParams = lp().apply {
+                topMargin = ctx.dp(ROW_VERTICAL_PAD_DP)
+                bottomMargin = ctx.dp(ROW_VERTICAL_PAD_DP)
             }
-            layoutParams = lp().apply { topMargin = ctx.dp(6); bottomMargin = ctx.dp(6) }
-            if (ban == null) addView(iconTile(ctx, e.icon, e.color, 40, 12f).apply { (layoutParams as LinearLayout.LayoutParams).marginStart = ctx.dp(22) }, 0)
+            if (ban == null) addView(iconTile(ctx, e.icon, e.color, BANNER_ICON_SIZE_DP, RADIUS_BANNER_DP).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginStart = ctx.dp(BANNER_ICON_START_DP)
+            }, 0)
         }
         val col = getChildAt(if (ban == null) 1 else 0) as LinearLayout
         (col.getChildAt(0) as TextView).typeface = BOLD
-        (col.layoutParams as LinearLayout.LayoutParams).apply { marginStart = ctx.dp(if (ban != null) 84 else if (card) 22 else 12); marginEnd = ctx.dp(8) }
+        (col.layoutParams as LinearLayout.LayoutParams).apply {
+            marginStart = ctx.dp(
+                if (ban != null) BANNER_TEXT_START_DP else if (card) CARD_TEXT_START_DP else PLAIN_TEXT_START_DP
+            )
+            marginEnd = ctx.dp(ROW_END_PAD_DP)
+        }
     }
 
     /**
      * Alle værktøjer i én ens liste, i appen og i boblens ark. Et tryk på en række folder dens
      * indstillinger ud; "Start" virker også, når den er foldet ind.
      */
+    @Suppress("LongParameterList")   // kaldes fra HelperService og MainActivity med faste parametre
     fun toolList(ctx: Context, prefs: Prefs, inApp: Boolean, onExpanded: ((View) -> Unit)? = null,
                  onPractice: ((ToolId) -> Unit)? = null, onStart: (ToolId) -> Unit): View =
-        group(ctx, *Content.tools.map { e ->
+        groupList(ctx, Content.tools.map { e ->
             val id = e.tool!!
-            val sub = when (id) {
-                ToolId.LUCKY -> "Shows where each block goes"
-                ToolId.PETS -> "Start it before the round begins"
-                ToolId.BINGO -> "Marks the best slot to open"
-                ToolId.MIMIC -> "Marks the best tile to bomb"
-                ToolId.SWEET -> "Shows what to swap before you draw"
-                ToolId.HERO -> "Follows the card. Needs screen recording"
-                ToolId.COLLAGE -> e.subtitle
-            }
-            val head = eventRow(ctx, e, sub, button(ctx, "Start", small = true) { onStart(id) }.apply { contentDescription = "Start ${e.name}" })
+            val head = eventRow(ctx, e, toolSubtitle(e), button(ctx, "Start", small = true) {
+                onStart(id)
+            }.apply { contentDescription = "Start ${e.name}" })
             val box = vertical(ctx)
-            if (inApp && onPractice != null) box.addView(button(ctx, "Practice ${e.name}", "sec") { onPractice(id) }, lp())
-            when (id) {
-                ToolId.LUCKY -> box.addView(luckyGoalRow(ctx, prefs))
-                ToolId.BINGO -> box.addView(bingoGoalRow(ctx, prefs))
-                ToolId.SWEET -> box.addView(sweetGoalRow(ctx, prefs))
-                else -> Unit
-            }
-            if (inApp) box.addView(row(ctx, "Show in bubble", null, Switch(ctx, prefs.inBubble(e.id)) { prefs.setInBubble(e.id, it) }.apply {
+            if (inApp && onPractice != null) box.addView(button(ctx, "Practice ${e.name}", "sec") {
+                onPractice(id)
+            }, lp())
+            toolGoalRow(ctx, prefs, id)?.let { box.addView(it) }
+            if (inApp) box.addView(row(ctx, "Show in bubble", null, Switch(ctx, prefs.inBubble(e.id)) {
+                prefs.setInBubble(e.id, it)
+            }.apply {
                 contentDescription = "Show ${e.name} in bubble"
             }))
             if (id != ToolId.COLLAGE) box.addView(calibrationRow(ctx, prefs, id))
             if (box.childCount == 0) return@map head      // intet at folde ud
             val item = vertical(ctx).apply { addView(head); addView(box, lp()) }
-            collapsible(ctx, head, box, prefs.toolOpen(e.id), { prefs.setToolOpen(e.id, it) }) { onExpanded?.invoke(item) }
+            collapsible(ctx, head, box,
+                CollapsibleState(prefs.toolOpen(e.id), { prefs.setToolOpen(e.id, it) }) { onExpanded?.invoke(item) })
             item
-        }.toTypedArray())
+        })
+
+    /** Underteksten under værktøjets navn i listen. */
+    private fun toolSubtitle(e: Event): String = when (e.tool) {
+        ToolId.LUCKY -> "Shows where each block goes"
+        ToolId.PETS -> "Start it before the round begins"
+        ToolId.BINGO -> "Marks the best slot to open"
+        ToolId.MIMIC -> "Marks the best tile to bomb"
+        ToolId.SWEET -> "Shows what to swap before you draw"
+        ToolId.HERO -> "Follows the card. Needs screen recording"
+        ToolId.COLLAGE, null -> e.subtitle
+    }
+
+    /** Værktøjets mål-række (Lucky, Bingo, Sweet), eller null når det ikke har et mål i listen. */
+    private fun toolGoalRow(ctx: Context, prefs: Prefs, id: ToolId): View? = when (id) {
+        ToolId.LUCKY -> luckyGoalRow(ctx, prefs)
+        ToolId.BINGO -> bingoGoalRow(ctx, prefs)
+        ToolId.SWEET -> sweetGoalRow(ctx, prefs)
+        else -> null
+    }
 
     /** Målet i Lucky Puzzle, ens i appen og boblen. */
     fun luckyGoalRow(ctx: Context, prefs: Prefs): View =
@@ -350,7 +521,7 @@ object Ui {
     fun calibrationRow(ctx: Context, prefs: Prefs, id: ToolId): View {
         // Find a Hero måler bordet i hver runde under optagelsen, så der er intet at gemme.
         if (id == ToolId.HERO) return row(ctx, "Calibration", "Measured live in every round, nothing is saved")
-        val sub = text(ctx, "", 11f, MUTED).apply { setPadding(0, ctx.dp(2), 0, 0) }
+        val sub = text(ctx, "", TEXT_SIZE_SUB, MUTED).apply { setPadding(0, ctx.dp(2), 0, 0) }
         lateinit var delete: View
         fun paint() {
             val has = prefs.savedGrid(id) != null
@@ -375,74 +546,102 @@ object Ui {
 
     /** Boblens synlighed i hvile, ens i appen og boblen. */
     fun opacityRow(ctx: Context, prefs: Prefs): View = row(ctx, "Idle opacity", null, SeekBar(ctx).apply {
-        max = 70; progress = prefs.idleAlpha - 30
+        max = IDLE_ALPHA_SLIDER_MAX; progress = prefs.idleAlpha - IDLE_ALPHA_MIN
         progressTintList = ColorStateList.valueOf(VIOLET); thumbTintList = ColorStateList.valueOf(ON)
         contentDescription = "Idle opacity"
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, v: Int, user: Boolean) { if (user) prefs.idleAlpha = v + 30 }
+            override fun onProgressChanged(s: SeekBar?, v: Int, user: Boolean) {
+                if (user) prefs.idleAlpha = v + IDLE_ALPHA_MIN
+            }
             override fun onStartTrackingTouch(s: SeekBar?) = Unit
             override fun onStopTrackingTouch(s: SeekBar?) = Unit
         })
-        layoutParams = LinearLayout.LayoutParams(ctx.dp(130), -2)
+        layoutParams = LinearLayout.LayoutParams(ctx.dp(SLIDER_WIDTH_DP), LAYOUT_WRAP_CONTENT)
     })
 
     /** Kort-gruppe med tynde skillelinjer mellem rækkerne. */
-    fun group(ctx: Context, vararg rows: View): LinearLayout = vertical(ctx).apply {
-        background = rounded(ctx, CARD, 16f, 0x0AFFFFFF)
-        setPadding(ctx.dp(12), 0, ctx.dp(12), 0)
+    fun group(ctx: Context, vararg rows: View): LinearLayout = groupList(ctx, rows.toList())
+
+    /** Som [group], men tager rækkerne som liste, så en liste ikke skal spredes ud i vararg. */
+    internal fun groupList(ctx: Context, rows: List<View>): LinearLayout = vertical(ctx).apply {
+        background = rounded(ctx, CARD, RADIUS_SETTINGS_CARD_DP, CARD_STROKE)
+        setPadding(ctx.dp(CARD_SIDE_PAD_DP), 0, ctx.dp(CARD_SIDE_PAD_DP), 0)
         rows.forEachIndexed { i, r ->
-            if (i > 0) addView(View(ctx).apply { setBackgroundColor(0x0DFFFFFF) }, lp(h = 1))
+            if (i > 0) addView(View(ctx).apply { setBackgroundColor(SUBTLE_STROKE) }, lp(h = 1))
             addView(r)
         }
     }
 
+    /** Tilstand og callbacks for [collapsible]: åben/lukket ved start, ved tryk og når udfoldningen er slut. */
+    private class CollapsibleState(
+        val open: Boolean,
+        val onToggle: (Boolean) -> Unit,
+        val onExpanded: (() -> Unit)?
+    )
+
     /**
      * Gør [content] foldbar under [head]: tryk på hovedet folder ud/ind med en højde-animation,
-     * så alt under kortet glider med i stedet for at hoppe. [onToggle] gemmer tilstanden;
-     * [onExpanded] kaldes, når udfoldningen er færdig (fx for at rulle kortet helt frem).
+     * så alt under kortet glider med i stedet for at hoppe. [CollapsibleState.onToggle] gemmer tilstanden;
+     * [CollapsibleState.onExpanded] kaldes, når udfoldningen er færdig (fx for at rulle kortet helt frem).
      */
-    fun collapsible(ctx: Context, head: LinearLayout, content: View, open: Boolean,
-                    onToggle: (Boolean) -> Unit, onExpanded: (() -> Unit)? = null) {
-        var isOpen = open
+    private fun collapsible(ctx: Context, head: LinearLayout, content: View, state: CollapsibleState) {
+        var isOpen = state.open
         var anim: ValueAnimator? = null
-        val chev = icon(ctx, R.drawable.ic_chev, MUTED, 20).apply { rotation = if (open) 180f else 0f }
-        head.addView(chev, (chev.layoutParams as LinearLayout.LayoutParams).apply { marginStart = ctx.dp(8) })
-        content.visibility = if (open) View.VISIBLE else View.GONE
+        val chev = icon(ctx, R.drawable.ic_chev, MUTED, CHEVRON_SIZE_DP).apply {
+            rotation = if (state.open) ROTATED_HALF else 0f
+        }
+        head.addView(chev, (chev.layoutParams as LinearLayout.LayoutParams).apply {
+            marginStart = ctx.dp(CHEVRON_START_DP)
+        })
+        content.visibility = if (state.open) View.VISIBLE else View.GONE
         content.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) { anim?.cancel() }
         })
         head.isClickable = true
-        head.foreground = RippleDrawable(ColorStateList.valueOf(0x1FFFFFFF), null, rounded(ctx, 0xFFFFFFFF.toInt(), 12f))
+        head.foreground = RippleDrawable(
+            ColorStateList.valueOf(HEAD_RIPPLE),
+            null,
+            rounded(ctx, WHITE, RADIUS_THUMB_DP)
+        )
         fun describe() { head.stateDescription = if (isOpen) "Expanded" else "Collapsed" }
         describe()
         head.accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
                 info.className = android.widget.Button::class.java.name
-                info.addAction(if (isOpen) AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE else AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND)
+                info.addAction(
+                    if (isOpen) AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE
+                    else AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND
+                )
             }
             override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
-                if (action == AccessibilityNodeInfo.ACTION_EXPAND || action == AccessibilityNodeInfo.ACTION_COLLAPSE) { host.performClick(); return true }
+                if (action == AccessibilityNodeInfo.ACTION_EXPAND || action == AccessibilityNodeInfo.ACTION_COLLAPSE) {
+                    host.performClick()
+                    return true
+                }
                 return super.performAccessibilityAction(host, action, args)
             }
         }
         head.setOnClickListener {
             isOpen = !isOpen
-            onToggle(isOpen); describe()
-            chev.animate().rotation(if (isOpen) 180f else 0f).setDuration(200).start()
+            state.onToggle(isOpen); describe()
+            chev.animate().rotation(if (isOpen) ROTATED_HALF else 0f).setDuration(CHEVRON_ANIM_MS).start()
             anim?.cancel()
             val lp = content.layoutParams
             val from = if (content.visibility == View.VISIBLE) content.height else 0
             val to = if (isOpen) {
                 val w = (content.parent as View).let { it.width - it.paddingLeft - it.paddingRight }
-                content.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                content.measure(
+                    View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
                 content.measuredHeight
             } else 0
             content.visibility = View.VISIBLE
             lp.height = from; content.layoutParams = lp
             anim = ValueAnimator.ofInt(from, to).apply {
-                duration = 220; interpolator = DecelerateInterpolator()
+                duration = EXPAND_ANIM_MS; interpolator = DecelerateInterpolator()
                 addUpdateListener {
                     lp.height = it.animatedValue as Int; content.layoutParams = lp
                     content.alpha = if (to > 0) it.animatedFraction else 1f - it.animatedFraction
@@ -454,7 +653,7 @@ object Ui {
                         if (cancelled) return
                         lp.height = ViewGroup.LayoutParams.WRAP_CONTENT; content.layoutParams = lp
                         content.alpha = 1f
-                        if (isOpen) onExpanded?.invoke() else content.visibility = View.GONE
+                        if (isOpen) state.onExpanded?.invoke() else content.visibility = View.GONE
                     }
                 })
                 start()
@@ -462,38 +661,50 @@ object Ui {
         }
     }
 
-    fun caption(ctx: Context, s: String) = text(ctx, s.uppercase(), 10.5f, DIM, BOLD).apply {
-        letterSpacing = 0.1f
-        setPadding(ctx.dp(6), ctx.dp(16), ctx.dp(6), ctx.dp(6))
+    fun caption(ctx: Context, s: String) = text(ctx, s.uppercase(), TEXT_SIZE_CAPTION, DIM, BOLD).apply {
+        letterSpacing = CAPTION_LETTER_SPACING
+        setPadding(
+            ctx.dp(CAPTION_SIDE_PAD_DP), ctx.dp(CAPTION_TOP_PAD_DP),
+            ctx.dp(CAPTION_SIDE_PAD_DP), ctx.dp(CAPTION_SIDE_PAD_DP)
+        )
     }
 
     /** Guide-afsnit: titel og brødtekst. */
     fun section(ctx: Context, s: Section): View = vertical(ctx).apply {
-        background = rounded(ctx, CARD, 18f, 0x0AFFFFFF)
-        setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))
-        addView(text(ctx, s.title, 13.5f, ON, BOLD))
-        addView(text(ctx, s.body, 12.5f, 0xFFC3C0DE.toInt()).apply { setPadding(0, ctx.dp(5), 0, 0) })
-        layoutParams = lp().apply { bottomMargin = ctx.dp(8) }
+        background = rounded(ctx, CARD, RADIUS_GUIDE_CARD_DP, CARD_STROKE)
+        setPadding(
+            ctx.dp(GUIDE_SIDE_PAD_DP), ctx.dp(GUIDE_VERTICAL_PAD_DP),
+            ctx.dp(GUIDE_SIDE_PAD_DP), ctx.dp(GUIDE_VERTICAL_PAD_DP)
+        )
+        addView(text(ctx, s.title, TEXT_SIZE_BODY, ON, BOLD))
+        addView(text(ctx, s.body, TEXT_SIZE_GUIDE_BODY, GUIDE_BODY_COLOR).apply {
+            setPadding(0, ctx.dp(GUIDE_BODY_TOP_PAD_DP), 0, 0)
+        })
+        layoutParams = lp().apply { bottomMargin = ctx.dp(GUIDE_CARD_GAP_DP) }
     }
 
     /** Lille 3×3-tegning af en form; feltet man trykker på er fremhævet. */
+    @SuppressLint("ViewConstructor")
     class ShapeView(ctx: Context, private val shape: Shape, private val cellDp: Float = 18f) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val grad = (ctx.dp(cellDp) + ctx.dp(3f)).let { LinearGradient(it, it, it + ctx.dp(cellDp), it + ctx.dp(cellDp), GRAD, null, Shader.TileMode.CLAMP) }   // det midterste felt
+        // det midterste felt
+        private val grad = (ctx.dp(cellDp) + ctx.dp(CELL_GAP_DP)).let {
+            LinearGradient(it, it, it + ctx.dp(cellDp), it + ctx.dp(cellDp), GRAD, null, Shader.TileMode.CLAMP)
+        }
 
         init {
-            val s = ctx.dp(cellDp * 3 + 6).toInt()
+            val s = ctx.dp(cellDp * CELL_COUNT + CELL_GAPS_TOTAL).toInt()
             layoutParams = LinearLayout.LayoutParams(s, s)
         }
 
         override fun onDraw(c: Canvas) {
-            val cell = context.dp(cellDp); val gap = context.dp(3f); val rad = context.dp(5f)
+            val cell = context.dp(cellDp); val gap = context.dp(CELL_GAP_DP); val rad = context.dp(CELL_RADIUS_DP)
             for (r in -1..1) for (col in -1..1) {
                 val x = (col + 1) * (cell + gap); val y = (r + 1) * (cell + gap)
                 val anchor = r == 0 && col == 0
                 val on = shape.offsets.contains(r to col)
                 p.shader = if (anchor) grad else null
-                p.color = when { anchor -> ON; on -> 0x8C7B5CFF.toInt(); else -> 0x0DFFFFFF }
+                p.color = when { anchor -> ON; on -> ON_TILE_COLOR; else -> SUBTLE_STROKE }
                 c.drawRoundRect(x, y, x + cell, y + cell, rad, rad, p)
             }
         }

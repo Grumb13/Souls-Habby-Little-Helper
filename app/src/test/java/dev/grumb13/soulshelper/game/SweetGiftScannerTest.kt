@@ -164,7 +164,10 @@ class SweetGiftScannerTest {
             val px = pixels(e.file, w)
             val (at, b) = SweetGiftScanner.find(px)!!
             val want = if (e.bar != SweetGift.BarState.CAN_SWAP) null else if ("1of2" in e.file) 1 else 2
-            println("swaps ${e.file} w=$w ${b.swapsLeft} lum=${SweetGiftScanner.barLum(px, at.grid)} ${SweetGiftScanner.swapLikeness(px, at.grid)}")
+            println(
+                "swaps ${e.file} w=$w ${b.swapsLeft} lum=${SweetGiftScanner.barLum(px, at.grid)} " +
+                    "${SweetGiftScanner.swapLikeness(px, at.grid)}"
+            )
             assertEquals("${e.file} w=$w", want, b.swapsLeft)
         }
     }
@@ -189,7 +192,13 @@ class SweetGiftScannerTest {
         assertEquals(false, SweetGiftScanner.editing(pixels("sweetgift_1of2.png"), at))
         assertEquals(false, SweetGiftScanner.editing(pixels("sweetgift_0of2.png"), at))
         val big = SweetGiftScanner.find(pixels("sweetgift_r2.png"))!!.first
-        for (n in listOf("drawing", "box", "candy_fly", "golden", "r8")) assertEquals(n, false, SweetGiftScanner.editing(pixels("sweetgift_$n.png"), big))
+        for (n in listOf(
+            "drawing",
+            "box",
+            "candy_fly",
+            "golden",
+            "r8"
+        )) assertEquals(n, false, SweetGiftScanner.editing(pixels("sweetgift_$n.png"), big))
     }
 
     @Test fun rejectsMidDrawBoxFlyDimmedEditAndGuidePopup() {
@@ -212,8 +221,8 @@ class SweetGiftScannerTest {
         assumeTrue("ingen andre skærmbilleder", others.isNotEmpty())
         var checked = 0
         for (f in others) {
-            val img = ImageIO.read(f) ?: continue
-            if (img.width < 400 || img.height < img.width * 1.3) continue
+            val img = ImageIO.read(f)
+            if (img == null || img.width < 400 || img.height < img.width * 1.3) continue
             checked++
             assertNull("Falsk positiv på ${f.name}", SweetGiftScanner.find(pixels(img, 540)))
         }
@@ -245,9 +254,13 @@ class SweetGiftScannerTest {
         assertEquals(0, SweetGift.solve(locked.second, maxSwaps = 2).swaps.size)
     }
 
-    /** De fire præmier på det rigtige Golden Board kan kendes fra hinanden, også i en anden størrelse og efter et bytte. */
+    /**
+     * De fire præmier på det rigtige Golden Board kan kendes fra hinanden, også i en anden størrelse og efter et bytte.
+     */
     @Test fun goldenRewardsAreToldApart() {
-        fun read(w: Int) = pixels("sweetgift_golden.png", w).let { px -> SweetGiftScanner.find(px)!!.let { (f, b) -> Triple(px, f.grid, b) } }
+        fun read(w: Int) = pixels("sweetgift_golden.png", w).let { px ->
+            SweetGiftScanner.find(px)!!.let { (f, b) -> Triple(px, f.grid, b) }
+        }
         val (px, g, b) = read(1080)
         val h = SweetGiftScanner.heroes(px, g, b)
         assertEquals(4, h.pics.size); assertEquals(h.size * h.size, h.pics[0].size)

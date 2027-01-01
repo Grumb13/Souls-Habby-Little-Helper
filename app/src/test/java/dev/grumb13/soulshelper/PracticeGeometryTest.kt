@@ -53,7 +53,12 @@ class PracticeGeometryTest {
     }
 
     @Test fun heroCardsStayBelowTheScannersTopLine() {
-        for ((w, h) in listOf(1080 to 1920, 720 to 1280, 1080 to 2400, 1440 to 3120)) for (top in listOf(0.12f, 0.2f, 0.28f)) {
+        for ((w, h) in listOf(
+            1080 to 1920,
+            720 to 1280,
+            1080 to 2400,
+            1440 to 3120
+        )) for (top in listOf(0.12f, 0.2f, 0.28f)) {
             val area = PracticeGeometry.area(w, h, 0, (h * top).toInt(), 0, (h * 0.14f).toInt())
             val fit = PracticeGeometry.heroFit(area, h)
             assertTrue("$w x $h", fit.y(PracticeGeometry.HERO_CARDS_TOP) >= 0.43f * h - 0.1f)

@@ -35,8 +35,8 @@ class SessionController(private val soulsPackage: String, private val ownPackage
     @Volatile var generation: Int = 0
         private set
 
-    private var realPaused: Paused? = null
-    private var practicePaused: Paused? = null
+    internal var realPaused: Paused? = null
+    internal var practicePaused: Paused? = null
 
     fun observe(windowId: Int, packageName: String?, practiceVisible: Boolean): Observation {
         val previous = surface
@@ -63,9 +63,15 @@ class SessionController(private val soulsPackage: String, private val ownPackage
      * Ingen app har fokus lige nu. Kun det vindue, vi allerede kender, og som stadig ligger øverst, må bruges —
      * aldrig en anden app, og aldrig når et fremmed vindue (notifikationer, låseskærm, tastatur) har fokus.
      */
-    fun stillInFront(topAppWindowId: Int, foreignFocus: Boolean): Boolean = !foreignFocus && window?.id == topAppWindowId
+    fun stillInFront(
+        topAppWindowId: Int,
+        foreignFocus: Boolean
+    ): Boolean = !foreignFocus && window?.id == topAppWindowId
 
-    /** Må boblen og et værktøj bruges på denne flade? Øvelsen er altid tilladt; andre apps kun når man selv har valgt det. */
+    /**
+     * Må boblen og et værktøj bruges på denne flade? Øvelsen er altid tilladt; andre apps kun når man selv har valgt
+     * det.
+     */
     fun allowed(onlySouls: Boolean, surface: Surface = this.surface): Boolean = when (surface) {
         Surface.PRACTICE, Surface.SOULS -> true
         Surface.OTHER -> !onlySouls
@@ -89,8 +95,7 @@ class SessionController(private val soulsPackage: String, private val ownPackage
             Surface.OTHER, Surface.UNKNOWN -> null
         } ?: return null
         clearPaused(slot)
-        if (now - p.at >= keepMs) return null
-        return p
+        return p.takeIf { now - it.at < keepMs }
     }
 
     fun clearPaused(slot: Surface) {
@@ -99,17 +104,6 @@ class SessionController(private val soulsPackage: String, private val ownPackage
             Surface.SOULS -> realPaused = null
             Surface.OTHER, Surface.UNKNOWN -> Unit
         }
-    }
-
-    /** Glem en pause, der hører til et bestemt værktøj (fx når collagen er gemt). */
-    fun forgetPaused(tool: String, practice: Boolean) {
-        if (practice) { if (practicePaused?.tool == tool) practicePaused = null }
-        else if (realPaused?.tool == tool) realPaused = null
-    }
-
-    fun clearAllPaused() {
-        realPaused = null
-        practicePaused = null
     }
 
     // ------------------------------------------------------------------ skærmbilledets identitet
@@ -134,21 +128,12 @@ class SessionController(private val soulsPackage: String, private val ownPackage
     fun verifyCapture(windowId: Int, packageName: String?, practiceVisible: Boolean, onlySouls: Boolean): Boolean {
         val target = captureTarget ?: return false
         val actual = classify(windowId, packageName, practiceVisible)
-        if (actual == Surface.UNKNOWN) return false
-        val ok = actual == captureSurface &&
+        val ok = actual != Surface.UNKNOWN && actual == captureSurface &&
             allowed(onlySouls, actual) &&
             target.id == windowId &&
             target.packageName == packageName
-        if (!ok) clearCapture()
+        if (!ok && actual != Surface.UNKNOWN) clearCapture()
         return ok
-    }
-
-    /**
-     * Fronten er læst igen uden ændring, men et enkelt skævt opslag havde ryddet målet: lås det samme vindue igen.
-     * Ellers ville et kørende værktøj få nej til alle billeder, til det blev startet forfra.
-     */
-    fun restoreCapture(toolSurface: Surface, onlySouls: Boolean) {
-        if (captureTarget == null && surface == toolSurface) beginCapture(onlySouls)
     }
 
     fun clearCapture() {
@@ -156,6 +141,25 @@ class SessionController(private val soulsPackage: String, private val ownPackage
         captureSurface = Surface.UNKNOWN
         generation++
     }
+}
+
+/**
+ * Fronten er læst igen uden ændring, men et enkelt skævt opslag havde ryddet målet: lås det samme vindue igen.
+ * Ellers ville et kørende værktøj få nej til alle billeder, til det blev startet forfra.
+ */
+fun SessionController.restoreCapture(toolSurface: SessionController.Surface, onlySouls: Boolean) {
+    if (captureTarget == null && surface == toolSurface) beginCapture(onlySouls)
+}
+
+/** Glem en pause, der hører til et bestemt værktøj (fx når collagen er gemt). */
+fun SessionController.forgetPaused(tool: String, practice: Boolean) {
+    if (practice) { if (practicePaused?.tool == tool) practicePaused = null }
+    else if (realPaused?.tool == tool) realPaused = null
+}
+
+fun SessionController.clearAllPaused() {
+    realPaused = null
+    practicePaused = null
 }
 
 /** Debug-billeder (PNG af skærmen) må kun skrives i en debug-build og kun når logtaggen selv er slået til. */

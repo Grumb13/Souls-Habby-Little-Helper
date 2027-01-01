@@ -4,21 +4,21 @@ package dev.grumb13.soulshelper.collage
 data class Slot(val team: Int, val page: Int)
 
 /**
- * Hvilke billeder der er taget, og hvor de ligger. Ren Kotlin: billederne er kun numre (se [CollageStore]).
- * Skrues der ned for antal hold eller gear, skjules billederne bare, så et fejltryk ikke koster noget.
+ * Fælles lager og de handlinger, der ikke selv ændrer holdopsætningen.
+ * Ren Kotlin: billederne er kun numre (se [CollageStore]).
  */
-class CollageState(teams: Int = MAX_TEAMS, gear: Boolean = true, shots: Map<Slot, Long> = emptyMap()) {
-    private class Keep(val label: String, val teams: Int, val shots: Map<Slot, Long>)
+open class CollageStateCore(teams: Int, gear: Boolean, shots: Map<Slot, Long>) {
+    protected class Keep(val label: String, val teams: Int, val shots: Map<Slot, Long>)
 
-    var teams = teams; private set
-    var gear = gear; private set
-    private var shots = shots
-    private var aimed: Slot? = null                 // en tom plads, spilleren selv har valgt
-    private var queue = emptyList<Slot>()           // det, der tages om lige nu
-    private var back = false                        // omtagningen kom fra billedsiden
-    private var before: Keep? = null                // som det var før omtagningen
-    private var kept: Keep? = null
-    private var lastTaken: Slot? = null
+    var teams = teams; protected set
+    var gear = gear; protected set
+    internal var shots = shots
+    protected var aimed: Slot? = null                 // en tom plads, spilleren selv har valgt
+    protected var queue = emptyList<Slot>()           // det, der tages om lige nu
+    protected var back = false                        // omtagningen kom fra billedsiden
+    protected var before: Keep? = null                // som det var før omtagningen
+    protected var kept: Keep? = null
+    protected var lastTaken: Slot? = null
 
     val pages get() = if (gear) listOf(0, 1) else listOf(0)
     val slots get() = (0 until teams).flatMap { team(it) }
@@ -36,32 +36,74 @@ class CollageState(teams: Int = MAX_TEAMS, gear: Boolean = true, shots: Map<Slot
 
     fun team(t: Int) = pages.map { Slot(t, it) }
     fun shot(s: Slot) = shots[s]
+
+    /** Nyt billede til [current]. Svarer ja, når en omtagning fra billedsiden er færdig. */
+    fun take(id: Long): Boolean {
+        val s = current ?: return false
+        val fromPictures = retaking
+        if (fromPictures) {
+            shots = shots + (s to id); lastTaken = s
+            kept = before
+            queue = queue.drop(1)
+        } else {
+            aimed = null; kept = null; shots = shots + (s to id); lastTaken = s
+        }
+        return fromPictures && queue.isEmpty() && settle()
+    }
+
+    /** Det gamle billede bliver, til det nye er taget. */
+    fun retake(list: List<Slot>, back: Boolean) {
+        settle()
+        kept = null
+        before = keep("New picture saved")
+        queue = list
+        this.back = back
+    }
+
+    /** Svarer ja, når omtagningen kom fra billedsiden. */
+    fun cancelRetake() = settle()
+
+    fun undo() { val k = kept ?: return; settle(); kept = null; lastTaken = null; shots = k.shots; teams = k.teams }
+
+    protected fun order(old: List<Int>) {
+        shots = old.flatMapIndexed { now, was ->
+            (0..1).mapNotNull { p -> shots[Slot(was, p)]?.let { Slot(now, p) to it } }
+        }.toMap()
+    }
+
+    protected fun keep(label: String) = Keep(label, teams, shots)
+    protected fun change(label: String, job: () -> Unit) { settle(); lastTaken = null; kept = keep(label); job() }
+    protected fun settle(): Boolean {
+        val b = back
+        back = false
+        queue = emptyList()
+        before = null
+        aimed = null
+        return b
+    }
+}
+
+/**
+ * Hvilke billeder der er taget, og hvor de ligger. Skrues der ned for antal hold eller gear, skjules billederne bare,
+ * så et fejltryk ikke koster noget.
+ */
+class CollageState(teams: Int = MAX_TEAMS, gear: Boolean = true, shots: Map<Slot, Long> = emptyMap()) :
+    CollageStateCore(teams, gear, shots) {
     fun name(s: Slot) = "Team ${s.team + 1}" + if (gear) " · ${PAGES[s.page]}" else ""
 
     /** Billeder, der stadig skal ligge på disken, også dem Undo kan hente tilbage. */
     fun refs(): Set<Long> = shots.values.toSet() + kept?.shots?.values.orEmpty() + before?.shots?.values.orEmpty()
 
-    fun setup(teams: Int, gear: Boolean) { settle(); kept = null; this.teams = teams.coerceIn(1, MAX_TEAMS); this.gear = gear }
+    fun setup(teams: Int, gear: Boolean) {
+        settle()
+        kept = null
+        this.teams = teams.coerceIn(1, MAX_TEAMS)
+        this.gear = gear
+    }
     fun addTeam() = setup(teams + 1, gear)
     fun clear() { settle(); kept = null; lastTaken = null; shots = emptyMap() }
 
     fun aim(s: Slot) { settle(); kept = null; if (s in slots && s !in shots) aimed = s }
-
-    /** Nyt billede til [current]. Svarer ja, når en omtagning fra billedsiden er færdig. */
-    fun take(id: Long): Boolean {
-        val s = current ?: return false
-        if (!retaking) { aimed = null; kept = null; shots = shots + (s to id); lastTaken = s; return false }
-        shots = shots + (s to id); lastTaken = s
-        kept = before
-        queue = queue.drop(1)
-        return if (queue.isEmpty()) settle() else false
-    }
-
-    /** Det gamle billede bliver, til det nye er taget. */
-    fun retake(list: List<Slot>, back: Boolean) { settle(); kept = null; before = keep("New picture saved"); queue = list; this.back = back }
-
-    /** Svarer ja, når omtagningen kom fra billedsiden. */
-    fun cancelRetake() = settle()
 
     fun swap(a: Slot, b: Slot) {
         if (a == b) return
@@ -83,18 +125,6 @@ class CollageState(teams: Int = MAX_TEAMS, gear: Boolean = true, shots: Map<Slot
         change("Team ${t + 1} deleted") { order((0 until MAX_TEAMS) - t); teams-- }
     }
 
-    fun undo() { val k = kept ?: return; settle(); kept = null; lastTaken = null; shots = k.shots; teams = k.teams }
-
-    private fun order(old: List<Int>) {
-        shots = old.flatMapIndexed { now, was -> (0..1).mapNotNull { p -> shots[Slot(was, p)]?.let { Slot(now, p) to it } } }.toMap()
-    }
-
-    private fun keep(label: String) = Keep(label, teams, shots)
-    private fun change(label: String, job: () -> Unit) { settle(); lastTaken = null; kept = keep(label); job() }
-    private fun settle(): Boolean { val b = back; back = false; queue = emptyList(); before = null; aimed = null; return b }
-
-    fun encode() = "$teams;${if (gear) 1 else 0};" + shots.entries.joinToString(" ") { "${it.key.team}-${it.key.page}:${it.value}" }
-
     companion object {
         const val MAX_TEAMS = 5
         val PAGES = listOf("Team", "Gear")
@@ -105,7 +135,14 @@ class CollageState(teams: Int = MAX_TEAMS, gear: Boolean = true, shots: Map<Slot
             val part = text.orEmpty().split(';')
             val shots = part.getOrElse(2) { "" }.split(' ').mapNotNull { SHOT.matchEntire(it)?.destructured }
                 .map { (t, p, id) -> Slot(t.toInt(), p.toInt()) to id.toLong() }.filter { exists(it.second) }.toMap()
-            return CollageState(part[0].toIntOrNull()?.takeIf { it in 1..MAX_TEAMS } ?: MAX_TEAMS, part.getOrNull(1) != "0", shots)
+            return CollageState(part[0].toIntOrNull()?.takeIf {
+                it in 1..MAX_TEAMS
+            } ?: MAX_TEAMS, part.getOrNull(1) != "0", shots)
         }
     }
+}
+
+/** Fast tekstformat til [Prefs]: hold, gear og hver optagelse. */
+fun CollageState.encode() = "$teams;${if (gear) 1 else 0};" + shots.entries.joinToString(" ") {
+    "${it.key.team}-${it.key.page}:${it.value}"
 }

@@ -13,7 +13,9 @@ import org.junit.experimental.categories.Category
 class SolverTableTest {
     companion object {
         private val tables = HashMap<Int, LuckyTable>()
-        fun table(t: Int) = tables.getOrPut(t) { File("src/main/assets/${LuckyTable.asset(t)}").inputStream().use { LuckyTable.read(it) } }
+        fun table(t: Int) = tables.getOrPut(t) {
+            File("src/main/assets/${LuckyTable.asset(t)}").inputStream().use { LuckyTable.read(it) }
+        }
     }
 
     /** Spiller ét spil med fast seed; returnerer antal placeringer (Flip All i placeringer: billetter / 200). */

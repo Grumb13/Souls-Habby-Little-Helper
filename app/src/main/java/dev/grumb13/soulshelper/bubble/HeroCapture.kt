@@ -35,6 +35,14 @@ import dev.grumb13.soulshelper.game.Pixels
 /** Ekstra til HeroConsentActivity/HeroCapture: hvilken samtykke-anmodning svaret hører til. */
 internal const val EXTRA_ASK = "ask"
 
+/** Tid før samtykkevinduet lukkes, så appen stadig er i forgrunden efter tjenestestart. */
+private const val CONSENT_CLOSE_DELAY_MS = 150L
+
+/** Antal billedbuffere optagelsen kan holde på én gang. */
+private const val IMAGE_BUFFER_COUNT = 4
+
+/** Nanosekunder pr. millisekund til billedtiderskift. */
+
 /** Usynlig: viser kun Androids eget "må appen optage skærmen?"-vindue og lukker igen. */
 class HeroConsentActivity : Activity() {
     private var ask = -1
@@ -48,7 +56,10 @@ class HeroConsentActivity : Activity() {
         if (b != null) return                 // vinduet er allerede vist
         val m = getSystemService(MediaProjectionManager::class.java)
         // Hele skærmen: så passer billedets mål altid med overlayets.
-        val askIntent = if (Build.VERSION.SDK_INT >= 34) m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) else m.createScreenCaptureIntent()
+        val askIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) m.createScreenCaptureIntent(
+            MediaProjectionConfig.createConfigForDefaultDisplay()
+        )
+            else m.createScreenCaptureIntent()
         @Suppress("DEPRECATION") startActivityForResult(askIntent, 1)
     }
 
@@ -64,14 +75,21 @@ class HeroConsentActivity : Activity() {
         // Appen er i forgrunden her, så startService er nok, og et nej til startForeground giver kun en besked.
         // Vinduet lukkes lidt efter, så appen stadig er i forgrunden, når tjenesten starter.
         val started = runCatching {
-            startService(Intent(this, HeroCapture::class.java).putExtra("code", code).putExtra("data", data).putExtra(EXTRA_ASK, ask))
+            startService(
+                Intent(this, HeroCapture::class.java).putExtra("code", code).putExtra("data", data).putExtra(
+                    EXTRA_ASK,
+                    ask
+                )
+            )
         }.onFailure {
             Log.w("SoulsHelper", "hero: start", it)
             HelperService.heroRefused(ask, "Couldn't start screen recording", null)
         }.isSuccess
         if (started) {
             handled = true
-            Handler(Looper.getMainLooper()).postDelayed({ if (!isFinishing && !isDestroyed) finish() }, 150)
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (!isFinishing && !isDestroyed) finish()
+            }, CONSENT_CLOSE_DELAY_MS)
         } else {
             handled = true
             finish()
@@ -105,6 +123,7 @@ class HeroCapture : Service() {
 
     override fun onBind(i: Intent?) = null
 
+    @Suppress("TooGenericExceptionCaught")   // bredt catch holder tjenesten i live ved startfejl
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         val ask = i?.getIntExtra(EXTRA_ASK, -1) ?: -1
         if (ask < 0 || HelperService.heroAskIdCurrent() != ask) {
@@ -114,23 +133,31 @@ class HeroCapture : Service() {
         consentId = ask
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("hero", "Find a Hero", NotificationManager.IMPORTANCE_LOW))
-        val note = Notification.Builder(this, "hero").setSmallIcon(R.drawable.ic_hero).setContentTitle("Find a Hero is reading the screen")
+        val note = Notification.Builder(this, "hero").setSmallIcon(R.drawable.ic_hero).setContentTitle(
+            "Find a Hero is reading the screen"
+        )
             .setContentText("Tap the bubble to stop").setOngoing(true).build()
         current = this                        // før begin(), så stop() også rammer en optagelse på vej
         try {
             startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             @Suppress("DEPRECATION") val data: Intent = i?.getParcelableExtra("data") ?: error("no consent")
             begin(i.getIntExtra("code", 0), data, ask)
-        } catch (e: Exception) { Log.w(TAG, "hero: capture", e); HelperService.heroRefused(i?.getIntExtra(EXTRA_ASK, -1) ?: -1, "Couldn't start screen recording", null); stopSelf() }
+        } catch (e: Exception) {
+            Log.w(TAG, "hero: capture", e)
+            HelperService.heroRefused(i?.getIntExtra(EXTRA_ASK, -1) ?: -1, "Couldn't start screen recording", null)
+            stopSelf()
+        }
         return START_NOT_STICKY
     }
 
+    @Suppress("TooGenericExceptionCaught")   // bredt catch holder optagelsen i live ved fejl i ét billede
     private fun begin(code: Int, data: Intent, ask: Int) {
         close()
         latest = null
         // Svar fra en annulleret eller forældet samtykke-dialog må ikke starte optagelsen.
         if (HelperService.heroAskIdCurrent() != ask) { HelperService.heroAllowed(ask); return }
-        val mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data) ?: error("no projection")
+        val mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
+            ?: error("no projection")
         projection = mp
         val b = HelperService.screen() ?: getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
         // Lige højde undgår stride-/buffer-fejl på enkelte Mali/PowerVR GPU'er.
@@ -143,7 +170,7 @@ class HeroCapture : Service() {
         val cb = object : MediaProjection.Callback() { override fun onStop() { if (projection === mp) stopSelf() } }
         stopped = cb
         mp.registerCallback(cb, main)
-        val r = ImageReader.newInstance(WIDTH, h, PixelFormat.RGBA_8888, 4)
+        val r = ImageReader.newInstance(WIDTH, h, PixelFormat.RGBA_8888, IMAGE_BUFFER_COUNT)
         reader = r
         val loop = Loop(WIDTH, h, w)
         this.loop = loop
@@ -153,7 +180,16 @@ class HeroCapture : Service() {
                 it.setOnImageAvailableListener(null, null); main.post { if (projection === mp) stopSelf() }
             }
         }, w)
-        display = mp.createVirtualDisplay("hero", WIDTH, h, resources.configuration.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, w)
+        display = mp.createVirtualDisplay(
+            "hero",
+            WIDTH,
+            h,
+            resources.configuration.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            r.surface,
+            null,
+            w
+        ) ?: error("no display")      // Android må svare null; uden skærm kommer der aldrig et billede
         w.postDelayed(loop.quiet, QUIET_MS)
         running = true
         Log.i(TAG, "hero: capture ${WIDTH}x$h")
@@ -168,7 +204,11 @@ class HeroCapture : Service() {
         val th = thread; thread = null
         val w = work; work = null
         // Læseren lukkes på sin egen tråd, så et billede i brug ikke forsvinder under den.
-        if (th != null && w != null) { w.removeCallbacksAndMessages(null); w.post { r?.close() }; th.quitSafely() } else r?.close()
+        if (th != null && w != null) {
+            w.removeCallbacksAndMessages(null)
+            w.post { r?.close() }
+            th.quitSafely()
+        } else r?.close()
         val mp = projection; projection = null
         stopped?.let { cb -> mp?.unregisterCallback(cb) }; stopped = null
         mp?.stop()
@@ -207,25 +247,33 @@ class HeroCapture : Service() {
         fun onImage(r: ImageReader) {
             // Alle billeder i køen læses; et sprunget over kunne være et bytte.
             while (true) {
-                val im = try { r.acquireNextImage() } catch (e: IllegalStateException) { return } ?: return
-                if (listener == null) { im.close(); continue }
-                val ts = im.timestamp / 1_000_000
-                val want = tracker.wantsFrame(ts)
-                val shuffle = tracker.state.phase == HeroTracker.Phase.SHUFFLE
-                val shown = im.timestamp; val t0 = System.nanoTime()
-                try {
-                    if (!want) continue
-                    copy(im)
-                    // Står kortene stille, kommer der ingen billeder; de pauser er ikke forsinkelser.
-                    if (shuffle && ts - frameAt < STILL_MS) Speed.add(ToolId.HERO, Speed.Part.GAP, (ts - frameAt) * 1_000_000)
-                    frameAt = ts; seenAt = SystemClock.uptimeMillis()
-                } finally { im.close() }
-                val st = tracker.onFrame(px, frameAt)
-                val t1 = System.nanoTime()
-                Speed.add(ToolId.HERO, Speed.Part.FRAME, t1 - t0)
-                if (shuffle) Speed.add(ToolId.HERO, Speed.Part.LATE, t1 - shown)
-                report(st)
+                val im = try { r.acquireNextImage() } catch (e: IllegalStateException) {
+                    Log.w(TAG, "hero: acquire", e)
+                    return
+                } ?: return
+                if (listener == null) im.close() else trade(im)
             }
+        }
+
+        /** Ét billede: kopiér, giv det straks fri til skærmoptagelsen, og regn først derefter. */
+        private fun trade(im: Image) {
+            val ts = im.timestamp / NANOS_PER_MILLI
+            val want = tracker.wantsFrame(ts)
+            val shuffle = tracker.state.phase == HeroTracker.Phase.SHUFFLE
+            val shown = im.timestamp; val t0 = System.nanoTime()
+            try {
+                if (!want) return
+                copy(im)
+                // Står kortene stille, kommer der ingen billeder; de pauser er ikke forsinkelser.
+                if (shuffle && ts - frameAt < STILL_MS)
+                    Speed.add(ToolId.HERO, Speed.Part.GAP, (ts - frameAt) * NANOS_PER_MILLI)
+                frameAt = ts; seenAt = SystemClock.uptimeMillis()
+            } finally { im.close() }
+            val st = tracker.onFrame(px, frameAt)
+            val t1 = System.nanoTime()
+            Speed.add(ToolId.HERO, Speed.Part.FRAME, t1 - t0)
+            if (shuffle) Speed.add(ToolId.HERO, Speed.Part.LATE, t1 - shown)
+            report(st)
         }
 
         private fun copy(im: Image) {
@@ -236,7 +284,12 @@ class HeroCapture : Service() {
         private fun report(st: HeroTracker.State) {
             val l = last
             // Kun øvelsen viser de enkelte registrerede bytter.
-            if (st.phase == l.phase && (st == l || (st.phase == HeroTracker.Phase.SHUFFLE && !TestBenchActivity.visible))) { last = st; return }
+            val samePhase = st.phase == l.phase
+            val quietShuffle = st.phase == HeroTracker.Phase.SHUFFLE && !TestBenchActivity.visible
+            if (samePhase && (st == l || quietShuffle)) {
+                last = st
+                return
+            }
             last = st
             val snap = Snapshot(st, tracker.table, tracker.rate, tracker.maxGap, tracker.lastPair)
             synchronized(this) {
@@ -247,7 +300,13 @@ class HeroCapture : Service() {
         }
     }
 
-    private data class Snapshot(val state: HeroTracker.State, val table: HeroTable?, val rate: Int, val maxGap: Long, val pair: Pair<Int, Int>?)
+    private data class Snapshot(
+        val state: HeroTracker.State,
+        val table: HeroTable?,
+        val rate: Int,
+        val maxGap: Long,
+        val pair: Pair<Int, Int>?
+    )
 
     companion object {
         private const val TAG = "SoulsHelper"

@@ -1,6 +1,7 @@
 package dev.grumb13.soulshelper.game
 
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Random
 
@@ -10,20 +11,36 @@ import java.util.Random
  * Kravet er, at et svar, der kaldes sikkert, aldrig er forkert.
  */
 class HeroDropTest {
-    private class Round(val hero: Int, val end: Int, val back: FloatArray) { val at = ArrayList<Long>(); val levels = ArrayList<FloatArray>() }
+    private class Round(val hero: Int, val end: Int, val back: FloatArray) {
+        val at = ArrayList<Long>(); val levels = ArrayList<FloatArray>()
+    }
 
     private val rounds = ArrayList<Round>().also { all ->
         fun nums(s: String) = s.split(',').map { it.toFloat() }.toFloatArray()
         javaClass.getResourceAsStream("/hero_levels.txt")!!.bufferedReader().forEachLine { l ->
             val p = l.split(' ')
-            if (p[0] == "R") all += Round(p[1].toInt(), p[2].toInt(), nums(p[3])) else all.last().run { at += p[0].toLong(); levels += nums(p[1]) }
+            if (p[0] == "R") all += Round(p[1].toInt(), p[2].toInt(), nums(p[3])) else all.last().run {
+                at += p[0].toLong()
+                levels += nums(p[1])
+            }
         }
     }
 
-    private class Score(val name: String) { var right = 0; var wrong = 0; var unsure = 0; var guess = 0; var lost = 0; val by = IntArray(6)
+    private class Score(val name: String) { var right =
+        0; var wrong = 0; var unsure = 0; var guess = 0; var lost = 0; val by = IntArray(6)
         val n get() = right + wrong + unsure + lost
-        override fun toString() = "%-22s n=%d sikker&rigtig=%.1f%% sikker&FORKERT=%d usikker=%.1f%% (gaet rigtigt %.0f%%) tabt=%d forkert pr. runde %s"
-            .format(name, n, 100.0 * right / n, wrong, 100.0 * unsure / n, 100.0 * guess / maxOf(1, unsure), lost, by.toList()) }
+        override fun toString() = ("%-22s n=%d sikker&rigtig=%.1f%% sikker&FORKERT=%d usikker=%.1f%% (gaet rigtigt " +
+            "%.0f%%) tabt=%d forkert pr. runde %s")
+            .format(
+                name,
+                n,
+                100.0 * right / n,
+                wrong,
+                100.0 * unsure / n,
+                100.0 * guess / maxOf(1, unsure),
+                lost,
+                by.toList()
+            ) }
 
     private fun play(name: String, times: Int, keep: (Random) -> (Long) -> Boolean): Score {
         val s = Score(name); val rnd = Random(name.hashCode().toLong())
@@ -58,10 +75,22 @@ class HeroDropTest {
             play("et hul 100 ms", n) { r -> val a = r.nextInt(3300); { it !in a..a + 100 } },
             play("et hul 200 ms", n) { r -> val a = r.nextInt(3300); { it !in a..a + 200 } },
             play("et hul 400 ms", n) { r -> val a = r.nextInt(3300); { it !in a..a + 400 } },
-            play("tre huller 80 ms", n) { r -> val a = List(3) { r.nextInt(3300) }; { t -> a.none { t in it..it + 80 } } },
-            play("tre huller 130 ms", n) { r -> val a = List(3) { r.nextInt(3300) }; { t -> a.none { t in it..it + 130 } } },
-            play("hoejst 20 i sek.", n) { r -> var last = -r.nextInt(50).toLong(); { t -> (t - last >= 50).also { if (it) last = t } } },
-            play("hoejst 15 i sek.", n) { r -> var last = -r.nextInt(66).toLong(); { t -> (t - last >= 66).also { if (it) last = t } } },
+            play("tre huller 80 ms", n) { r ->
+                val a = List(3) { r.nextInt(3300) };
+                { t -> a.none { t in it..it + 80 } }
+            },
+            play("tre huller 130 ms", n) { r ->
+                val a = List(3) { r.nextInt(3300) };
+                { t -> a.none { t in it..it + 130 } }
+            },
+            play("hoejst 20 i sek.", n) { r ->
+                var last = -r.nextInt(50).toLong();
+                { t -> (t - last >= 50).also { if (it) last = t } }
+            },
+            play("hoejst 15 i sek.", n) { r ->
+                var last = -r.nextInt(66).toLong();
+                { t -> (t - last >= 66).also { if (it) last = t } }
+            },
         )
         assertEquals("alle billeder", 6, all[0].right)
         assertTrue("faa tabte billeder skal stadig give et sikkert svar", all[3].right * 100 >= all[3].n * 90)

@@ -38,8 +38,7 @@ object MimicPractice {
     fun next(mode: Mode, open: Long, at: Int, pick: Int): Int {
         if (mode == Mode.NORMAL) return Mimic.jump(open, at)
         val c = choices(open, at)
-        if (c.isEmpty()) return -1
-        return c[Math.floorMod(pick, c.size)]
+        return if (c.isEmpty()) -1 else c[Math.floorMod(pick, c.size)]
     }
 }
 

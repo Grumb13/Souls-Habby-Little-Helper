@@ -96,7 +96,11 @@ class DetectorRobustnessTest {
     /** Gnister/linje-glimmer på brune felter må ikke tælles som vendte. */
     @Test fun sparkleFramesDoNotAddFalseFlips() {
         frame("v035_f010500.png", 57.5f, 55.0f, 109.9f).let { r ->
-            assertEquals("10.5s mask", 319, r.mask); assertEquals("10.5s flipped", 7, Board.count(r.mask)); assertEquals(0, r.preview)
+            assertEquals(
+                "10.5s mask",
+                319,
+                r.mask
+            ); assertEquals("10.5s flipped", 7, Board.count(r.mask)); assertEquals(0, r.preview)
         }
         frame("v035_f015000.png", 58.1f, 55.1f, 109.8f).let { r ->
             assertEquals("15.0s mask", 319, r.mask); assertEquals("15.0s flipped", 7, Board.count(r.mask))

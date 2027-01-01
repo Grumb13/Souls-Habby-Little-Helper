@@ -362,7 +362,12 @@ fn boxes(px: &[i32], w: usize, h: usize, area: [usize; 4], wide: (i32, i32), out
 
 // ---------------------------------------------------------------- kald fra Kotlin (game/Native.kt)
 
-fn area(w: i32, h: i32) -> Option<usize> { if w <= 0 || h <= 0 { None } else { (w as usize).checked_mul(h as usize) } }
+/// Loftet gør, at ingen størrelse, der regnes ud fra w og h, kan løbe over på 32-bit-telefoner.
+fn area(w: i32, h: i32) -> Option<usize> {
+    const MAX: i64 = 1 << 28;
+    let size = w as i64 * h as i64;
+    if w <= 0 || h <= 0 || size > MAX { None } else { Some(size as usize) }
+}
 
 #[no_mangle]
 pub unsafe extern "system" fn Java_dev_grumb13_soulshelper_game_Native_shrink(
@@ -399,7 +404,7 @@ pub unsafe extern "system" fn Java_dev_grumb13_soulshelper_game_Native_best(
         let need = (w as usize + 1) * (h as usize + 1);
         let fit = match kind { 0 => pets, 1 => bingo, 2 => mimic, 3 => sweet, _ => return None };
         let (r, g, b) = (Ints::open(env, r, false)?, Ints::open(env, g, false)?, Ints::open(env, b, false)?);
-        if n < 0 || grids.is_null() || length(env, grids) < n as usize * 3 || r.len < need || g.len < need || b.len < need { return None; }
+        if n < 0 || grids.is_null() || length(env, grids) / 3 < n as usize || r.len < need || g.len < need || b.len < need { return None; }
         let mut at = vec![0f32; n as usize * 3];
         let f: extern "system" fn(Env, Obj, i32, i32, *mut f32) = std::mem::transmute(jni(env, GET_FLOAT_REGION));
         f(env, grids, 0, n * 3, at.as_mut_ptr());
@@ -455,7 +460,7 @@ pub unsafe extern "system" fn Java_dev_grumb13_soulshelper_game_Native_frame(
         let capacity: extern "system" fn(Env, Obj) -> i64 = std::mem::transmute(jni(env, BUFFER_CAPACITY));
         let (ptr, cap) = (address(env, buffer), capacity(env, buffer));
         let (stride, w, h) = (stride as usize, w as usize, h as usize);
-        if ptr.is_null() || cap < (stride * (h - 1) + w * 4) as i64 { return None; }
+        if ptr.is_null() || cap < stride as i64 * (h as i64 - 1) + w as i64 * 4 { return None; }
         let mut out = Ints::open(env, argb, true)?;
         if out.len < size { return None; }
         for (y, line) in out.get_mut()[..size].chunks_exact_mut(w).enumerate() {
@@ -642,7 +647,7 @@ pub unsafe extern "system" fn Java_dev_grumb13_soulshelper_game_Native_luckyEndg
         let states = out.len / 5;
         if n < 0 || out.len != states * 5 || !states.is_power_of_two() || !(0..=25).contains(&base) || flip.len != 26
             || base as u32 + states.trailing_zeros() != 25 { return None; }
-        let moves = moves.get().get(..n as usize * 3)?;
+        let moves = moves.get().get(..(n as usize).checked_mul(3)?)?;
         let inside = |v: i32| v >= 0 && (v as usize) < states;
         if moves.as_chunks::<3>().0.iter().any(|m| !(0..5).contains(&m[0]) || !inside(m[1]) || !inside(m[2])) { return None; }
         lucky::endgame(moves, lines.get(), flip.get(), &lucky::Goal { base, target, stored, line_bonus, tile_bonus, dot_cost }, out.get_mut());

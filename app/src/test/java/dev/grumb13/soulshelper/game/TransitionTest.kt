@@ -5,12 +5,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TransitionTest {
-    private fun r(mask: Int, cur: Shape?, hold: Shape?, unknown: Boolean = false) = Detector.Result(mask, cur, hold, unknown)
+    private fun r(mask: Int, cur: Shape?, hold: Shape?, unknown: Boolean = false) =
+        Detector.Result(mask, cur, hold, unknown)
     private val m0 = Board.place(0, Shape.O, 0, 0)
 
-    @Test fun swapWithHold() = assertEquals(Kind.SWAP, Transition.classify(r(m0, Shape.T, Shape.L), r(m0, Shape.L, Shape.T)))
+    @Test fun swapWithHold() =
+        assertEquals(Kind.SWAP, Transition.classify(r(m0, Shape.T, Shape.L), r(m0, Shape.L, Shape.T)))
 
-    @Test fun emptyHoldFilled() = assertEquals(Kind.HOLD_FILLED, Transition.classify(r(m0, Shape.T, null), r(m0, Shape.PLUS, Shape.T)))
+    @Test fun emptyHoldFilled() =
+        assertEquals(Kind.HOLD_FILLED, Transition.classify(r(m0, Shape.T, null), r(m0, Shape.PLUS, Shape.T)))
 
     @Test fun currentPlaced() {
         val after = Board.place(m0, Shape.PLUS, 2, 2)
@@ -37,5 +40,6 @@ class TransitionTest {
         assertEquals(Kind.OTHER, Transition.classify(r(m0, Shape.T, Shape.L), r(m0, null, Shape.T)))
     }
 
-    @Test fun newRoundIsNotTrusted() = assertEquals(Kind.OTHER, Transition.classify(r(m0, Shape.T, Shape.L), r(0, Shape.O, null)))
+    @Test fun newRoundIsNotTrusted() =
+        assertEquals(Kind.OTHER, Transition.classify(r(m0, Shape.T, Shape.L), r(0, Shape.O, null)))
 }

@@ -128,7 +128,8 @@ class SweetGiftTest {
             val perm = (0 until 36).shuffled(rnd)
             val isGolden = rnd.nextInt(5) == 0
             val gates = if (isGolden) 0L else SweetGift.bit(perm[0]) or SweetGift.bit(perm[1])
-            val golds = SweetGift.bit(perm[2]) or SweetGift.bit(perm[3]) or SweetGift.bit(perm[4]) or SweetGift.bit(perm[5])
+            val golds =
+                SweetGift.bit(perm[2]) or SweetGift.bit(perm[3]) or SweetGift.bit(perm[4]) or SweetGift.bit(perm[5])
             val board = SweetGift.Board(rg, cg, gates, golds, isGolden = isGolden)
 
             val t0 = System.nanoTime()
@@ -138,16 +139,27 @@ class SweetGiftTest {
             // Anvend planen og tjek at rapporteret gateAfter / goldAfter stemmer 100 % med slutbrættet!
             var cur = board
             for (s in plan.swaps) cur = cur.withSwap(s.from, s.to)
-            val actualGate = SweetGift.gateScore36(cur.rowGroups, cur.colGroups, cur.rowCounts, cur.colCounts, cur.gates) / 36.0
+            val actualGate =
+                SweetGift.gateScore36(cur.rowGroups, cur.colGroups, cur.rowCounts, cur.colCounts, cur.gates) / 36.0
             val actualGold = SweetGift.goldScore36(cur.rowCounts, cur.colCounts, cur.golds) / 36.0
             assertEquals(plan.gateAfter, actualGate, 1e-9)
             assertEquals(plan.goldAfter, actualGold, 1e-9)
-            assertTrue("Må aldrig gøre målet værre", if (plan.effectiveGoal == SweetGift.Goal.GOLDEN_GATE) actualGate + 1e-9 >= plan.gateBefore else actualGold + 1e-9 >= plan.goldBefore)
+            assertTrue(
+                "Må aldrig gøre målet værre",
+                if (plan.effectiveGoal == SweetGift.Goal.GOLDEN_GATE) actualGate + 1e-9 >= plan.gateBefore
+                else actualGold + 1e-9 >= plan.goldBefore
+            )
 
             // Tjek mod uafhængig 1-bytte brute force at intet enkelt bytte slår 2-bytte-planen.
             for (a in 0 until 36) for (b in a + 1 until 36) {
                 val next = board.withSwap(a, b)
-                val g1 = SweetGift.gateScore36(next.rowGroups, next.colGroups, next.rowCounts, next.colCounts, next.gates) / 36.0
+                val g1 = SweetGift.gateScore36(
+                    next.rowGroups,
+                    next.colGroups,
+                    next.rowCounts,
+                    next.colCounts,
+                    next.gates
+                ) / 36.0
                 val y1 = SweetGift.goldScore36(next.rowCounts, next.colCounts, next.golds) / 36.0
                 if (plan.effectiveGoal == SweetGift.Goal.GOLDEN_GATE) {
                     assertTrue(plan.gateAfter + 1e-9 >= g1)
@@ -185,7 +197,12 @@ class SweetGiftTest {
     }
 
     @Test fun trackerFollowsTheNumberOnScreen() {
-        val b = SweetGift.Board(listOf(0, 0, 1, 2, 3, 4), listOf(0, 1, 2, 2, 3, 4), mask(3 to 1, 4 to 1), mask(0 to 0, 1 to 1, 2 to 2, 5 to 5))
+        val b = SweetGift.Board(
+            listOf(0, 0, 1, 2, 3, 4),
+            listOf(0, 1, 2, 2, 3, 4),
+            mask(3 to 1, 4 to 1),
+            mask(0 to 0, 1 to 1, 2 to 2, 5 to 5)
+        )
         val t = SweetGiftTracker()
         assertEquals("startet midt i runden", 1, t.update(b.copy(swapsLeft = 1)))
         assertEquals(1, t.update(b.copy(bar = SweetGift.BarState.EDITING)))
@@ -194,7 +211,12 @@ class SweetGiftTest {
     }
 
     @Test fun oneMisreadNumberChangesNothing() {
-        val b = SweetGift.Board(listOf(0, 0, 1, 2, 3, 4), listOf(0, 1, 2, 2, 3, 4), mask(3 to 1, 4 to 1), mask(0 to 0, 1 to 1, 2 to 2, 5 to 5))
+        val b = SweetGift.Board(
+            listOf(0, 0, 1, 2, 3, 4),
+            listOf(0, 1, 2, 2, 3, 4),
+            mask(3 to 1, 4 to 1),
+            mask(0 to 0, 1 to 1, 2 to 2, 5 to 5)
+        )
         val t = SweetGiftTracker()
         repeat(3) { assertEquals(2, t.onReading(b.copy(swapsLeft = 2))) }
         assertEquals("ét forkert tal", 2, t.onReading(b.copy(swapsLeft = 1)))
@@ -204,7 +226,13 @@ class SweetGiftTest {
         assertEquals("læst to gange", 1, t.onReading(b.copy(swapsLeft = 1)))
     }
 
-    private val golden = SweetGift.Board(listOf(0, 0, 1, 2, 3, 4), listOf(0, 1, 2, 3, 4, 2), 0L, mask(2 to 0, 2 to 5, 5 to 4, 5 to 5), isGolden = true)
+    private val golden = SweetGift.Board(
+        listOf(0, 0, 1, 2, 3, 4),
+        listOf(0, 1, 2, 3, 4, 2),
+        0L,
+        mask(2 to 0, 2 to 5, 5 to 4, 5 to 5),
+        isGolden = true
+    )
 
     @Test fun favoriteGetsTheBestPlaceAndNothingElseChangesWithoutOne() {
         val any = SweetGift.solve(golden)
@@ -230,7 +258,9 @@ class SweetGiftTest {
         assertEquals(4 / 36.0, p.pickAfter!!, 1e-9); assertEquals("ingen guld tabt", p.goldBefore, p.goldAfter, 1e-9)
     }
 
-    private fun heroes(cells: List<Int>, colors: List<Int>) = SweetHeroes(1, colors.map { intArrayOf(it) }, colors.map { c -> IntArray(12) { c } }, cells)
+    private fun heroes(cells: List<Int>, colors: List<Int>) = SweetHeroes(1, colors.map {
+        intArrayOf(it)
+    }, colors.map { c -> IntArray(12) { c } }, cells)
 
     @Test fun previewChecksThePicturesEvenWhenTheGoldMaskIsUnchanged() {
         val cells = listOf(12, 17, 34, 35)
@@ -261,18 +291,26 @@ class SweetGiftTest {
 
     @Test fun tradingTwoGoldTilesCountsAsASwap() {
         val t = SweetGiftTracker(); val b = golden.copy(bar = SweetGift.BarState.CAN_SWAP)
-        assertEquals(2, t.update(b)); assertEquals(2, t.update(b)); assertEquals(1, t.update(b, shifted = true)); assertEquals(1, t.update(b))
+        assertEquals(2, t.update(b))
+        assertEquals(2, t.update(b))
+        assertEquals(1, t.update(b, shifted = true))
+        assertEquals(1, t.update(b))
     }
 
     @Test fun picturesAreFollowedWhenTheyMove() {
         val h = heroes(listOf(3, 9, 20, 30), listOf(10, 80, 150, 220)); h.choose(2)
         assertEquals("stille, med lidt støj", h.cells, h.locate(heroes(listOf(3, 9, 20, 30), listOf(18, 75, 160, 212))))
-        val at = h.locate(heroes(listOf(3, 9, 20, 30), listOf(10, 220, 150, 80)))     // to guldfelter byttet: samme bræt at se på
+        // to guldfelter byttet: samme bræt at se på
+        val at = h.locate(heroes(listOf(3, 9, 20, 30), listOf(10, 220, 150, 80)))
         assertEquals(listOf(3, 30, 20, 9), at)
         h.moveTo(h.locate(heroes(listOf(1, 3, 9, 30), listOf(150, 10, 80, 220)))!!)
         assertEquals("favoritten følger med", 1, h.pickCell)
         assertEquals("andre præmier", null, h.locate(heroes(listOf(1, 3, 9, 30), listOf(255, 255, 0, 0))))
         val same = heroes(listOf(3, 9, 20, 30), listOf(50, 50, 50, 50))
-        assertEquals("ens billeder ligger stille", same.cells, same.locate(heroes(listOf(3, 9, 20, 30), listOf(50, 50, 50, 50))))
+        assertEquals(
+            "ens billeder ligger stille",
+            same.cells,
+            same.locate(heroes(listOf(3, 9, 20, 30), listOf(50, 50, 50, 50)))
+        )
     }
 }

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Bygger native/pixels.rs uden cargo og uden netværk. Argumenter: mappe til Android-udgaverne, mappe til computerens (tests).
+# Bygger native/pixels.rs uden cargo og uden netværk. Argumenter: mappe til Android-udgaverne, mappe til computerens
+# (tests), og derefter de Android-udgaver, der skal bygges (arm64-v8a, armeabi-v7a, x86_64).
 # Stier kan overskrives: SOULS_TOOLS (cache), RUSTUP_HOME, RUSTC, ANDROID_NDK_HOME/ANDROID_NDK_ROOT, SOULS_ANDROID_API.
 set -eu
 src=$(cd "$(dirname "$0")" && pwd)/pixels.rs
 android=${1:?mangler mappe til Android-udgaverne}
 host=${2:?mangler mappe til computerens udgave}
+shift 2
 cache=${SOULS_TOOLS:-$(dirname "$src")/../../../_tools-cache}
 
 case "$(uname -s)" in
@@ -58,9 +60,15 @@ flags=(--edition 2021 --crate-type cdylib --crate-name souls_pixels -Dwarnings -
 
 mkdir -p "$host"
 "$rustc" "${flags[@]}" "$src" -o "$host/libsouls_pixels.so"
-for pair in aarch64:arm64-v8a x86_64:x86_64; do
-    arch=${pair%%:*}; out=$android/${pair##*:}
+for abi in "$@"; do
+    case "$abi" in
+        arm64-v8a) target=aarch64-linux-android; linker=$target ;;
+        x86_64) target=x86_64-linux-android; linker=$target ;;
+        armeabi-v7a) target=armv7-linux-androideabi; linker=armv7a-linux-androideabi ;;
+        *) echo "build.sh: ukendt udgave: $abi" >&2; exit 1 ;;
+    esac
+    out=$android/$abi
     mkdir -p "$out"
-    "$rustc" "${flags[@]}" --target "$arch-linux-android" -C linker="$clang/$arch-linux-android$api-clang" \
+    "$rustc" "${flags[@]}" --target "$target" -C linker="$clang/$linker$api-clang" \
         -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libsouls_pixels.so "$src" -o "$out/libsouls_pixels.so"
 done

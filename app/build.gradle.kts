@@ -1,3 +1,4 @@
+import com.android.build.api.variant.FilterConfiguration
 import java.time.Duration
 
 plugins {
@@ -7,12 +8,20 @@ plugins {
 // -PnoRust: ren Kotlin-build uden Rust-værktøjskæden og uden native-bibliotek i APK'en.
 val rustEnabled = !providers.gradleProperty("noRust").isPresent
 
-// Pixelløkkerne i Rust: telefon (arm64), emulator (x86_64) og denne computer (tests).
+// Én APK pr. slags telefon, med navnet folk ser. En APK uden telefonens slags kan ikke installeres på den.
+// Emulatoren på computeren: tilføj -Pemulator.
+val abis = buildMap {
+    put("arm64-v8a", "arm64")
+    put("armeabi-v7a", "arm32")
+    if (providers.gradleProperty("emulator").isPresent) put("x86_64", "x86_64")
+}
+
+// Pixelløkkerne i Rust: hver slags telefon og denne computer (tests).
 val rustAndroid = layout.buildDirectory.dir("rust/android").get().asFile
 val rustHost = layout.buildDirectory.dir("rust/host").get().asFile
 val rustHostLib = File(rustHost, "libsouls_pixels.so")
 val buildRust = if (rustEnabled) tasks.register<Exec>("buildRust") {
-    commandLine("bash", rootProject.file("native/build.sh").path, rustAndroid.path, rustHost.path)
+    commandLine("bash", rootProject.file("native/build.sh").path, rustAndroid.path, rustHost.path, *abis.keys.toTypedArray())
     // Følg hele native-mappen, så nye eller ændrede kilder altid bygger igen.
     inputs.files(fileTree(rootProject.file("native")) { include("**/*.rs", "build.sh") })
     outputs.dirs(rustAndroid, rustHost)
@@ -30,14 +39,15 @@ android {
     lint {
         checkReleaseBuilds = true
         abortOnError = true
+        disable += "ChromeOsAbiSupport"   // appen er til telefoner; x86_64 bygges kun til emulatoren
     }
 
     defaultConfig {
         applicationId = "dev.grumb13.soulshelper"
         minSdk = 30   // takeScreenshot, WindowMetrics og WindowInsets.Type kræver Android 11
         targetSdk = 37
-        versionCode = 30
-        versionName = "0.9.2"
+        versionCode = 31
+        versionName = "0.9.3"
     }
 
     // Debug: fast lokal nøgle (ikke i git), så debug-builds kan installeres oven på hinanden.
@@ -62,16 +72,25 @@ android {
     }
     buildTypes {
         // Testversionen er sin egen app, så den ligger ved siden af den udgivne og aldrig overskriver den.
-        // Navnet "Souls Helper Rust" står i src/debug.
+        // Navnet "Souls Helper Test" står i src/debug. Det skjulte id beholder ".rust", så testversionen
+        // kan opdateres uden at miste indstillinger. Den udgivne app har ingen af delene.
         getByName("debug") {
             applicationIdSuffix = ".rust"
-            versionNameSuffix = "-rust"
+            versionNameSuffix = "-test"
             // -Pspeed: til tidsmåling. Android kører en debuggable app langsommere end den udgivne.
             if (providers.gradleProperty("speed").isPresent) isDebuggable = false
         }
         getByName("release") {
             signingConfig = signingConfigs.findByName("release")
         }
+    }
+
+    // Uden Rust er der intet, der skiller telefonerne ad, og én APK passer til alle.
+    splits.abi {
+        isEnable = rustEnabled
+        reset()
+        include(*abis.keys.toTypedArray())
+        isUniversalApk = false
     }
 
     // I Kotlin-only-tilstand må et gammelt Rust-build i build/ ikke ende i APK'en.
@@ -81,6 +100,15 @@ android {
     // uden for repoet; mangler mappen, springes de test over.
     val testImages = rootProject.file("../test-images")
     if (testImages.isDirectory) sourceSets.getByName("test").resources.srcDir(testImages)
+}
+
+// Fx SoulsHelper_v0.9.2_arm64.apk og SoulsHelper_v0.9.2_arm32.apk.
+androidComponents.onVariants { variant ->
+    variant.outputs.forEach { output ->
+        val abi = output.filters.firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+        val suffix = abi?.let { "_" + abis.getValue(it) }.orEmpty()
+        output.outputFileName.set(output.versionName.map { "SoulsHelper_v$it$suffix.apk" })
+    }
 }
 
 // Til daglig springes de langsomme tests (@Category(Slow)) over. Alle tests: tilføj -Pfull.

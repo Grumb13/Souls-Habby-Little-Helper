@@ -62,7 +62,7 @@ jobs:
 
       - name: Set up Rust and Android NDK
         run: |
-          rustup toolchain install stable --profile minimal --target aarch64-linux-android,x86_64-linux-android
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android,armv7-linux-androideabi
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
@@ -93,14 +93,17 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/souls-helper.jks"
 
-      # The APK must carry the owner's certificate; an unsigned or debug-signed APK would
+      # Both APKs must carry the owner's certificate; an unsigned or debug-signed APK would
       # not install over the existing app.
       - name: Check signature
         run: |
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-          "$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee certs.txt
-          grep -q 'SHA-256 digest: 6e974fbf8625970d77d5a1300f9e525bde8fe23617f090d613d0dbd0d0b6b4f4' certs.txt \
-            || { echo '::error::APK is not signed with the Souls Helper release key'; exit 1; }
+          for abi in arm64 arm32; do
+            apk=$(ls app/build/outputs/apk/release/SoulsHelper_v*_"$abi".apk)
+            "$apksigner" verify --print-certs "$apk" | tee certs.txt
+            grep -q 'SHA-256 digest: 6e974fbf8625970d77d5a1300f9e525bde8fe23617f090d613d0dbd0d0b6b4f4' certs.txt \
+              || { echo "::error::$apk is not signed with the Souls Helper release key"; exit 1; }
+          done
 
       - name: Prepare release assets
         run: |
@@ -112,11 +115,12 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             cp "releases/$VERSION.md" release-assets/notes.md
           fi
-          for abi in arm64-v8a x86_64; do
-            unzip -tq app/build/outputs/apk/release/app-release.apk "lib/$abi/libsouls_pixels.so"
+          for pair in arm64:arm64-v8a arm32:armeabi-v7a; do
+            name="SoulsHelper_${VERSION}_${pair%%:*}.apk"
+            cp app/build/outputs/apk/release/SoulsHelper_v*_"${pair%%:*}".apk "release-assets/$name"
+            unzip -tq "release-assets/$name" "lib/${pair##*:}/libsouls_pixels.so"
+            (cd release-assets && sha256sum "$name" > "$name.sha256")
           done
-          cp app/build/outputs/apk/release/app-release.apk "release-assets/SoulsHelper_${VERSION}.apk"
-          (cd release-assets && sha256sum "SoulsHelper_${VERSION}.apk" > "SoulsHelper_${VERSION}.apk.sha256")
 
       - name: Upload release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

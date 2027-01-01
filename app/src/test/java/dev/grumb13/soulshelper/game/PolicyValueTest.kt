@@ -34,7 +34,16 @@ class PolicyValueTest {
         }
         val all = Shape.entries.map { value(0, it) }
         return V(all.map { it.moves }.average(), all.map { it.lines }.average(), all.map { it.dots }.average())
-            .also { println("target $target: moves=%.6f lines=%.4f flippedDots=%.4f states=%d".format(it.moves, it.lines, it.dots, memo.size)) }
+            .also {
+                println(
+                    "target $target: moves=%.6f lines=%.4f flippedDots=%.4f states=%d".format(
+                        it.moves,
+                        it.lines,
+                        it.dots,
+                        memo.size
+                    )
+                )
+            }
     }
 
     /**

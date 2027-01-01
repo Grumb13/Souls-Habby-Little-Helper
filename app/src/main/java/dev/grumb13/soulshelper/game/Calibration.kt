@@ -16,7 +16,10 @@ class Calibration {
     /** Endnu en måling. Sand, når den passer med den forrige. [scale] er pixels pr. referencepixel. */
     fun confirm(cx: Float, cy: Float, scale: Float): Boolean {
         val l = last
-        val same = l != null && abs(l[0] - cx) <= MOVE * scale && abs(l[1] - cy) <= MOVE * scale && abs(l[2] / scale - 1) <= ZOOM
+        val same = l != null &&
+            abs(l[0] - cx) <= MOVE * scale &&
+            abs(l[1] - cy) <= MOVE * scale &&
+            abs(l[2] / scale - 1) <= ZOOM
         last = if (same) null else floatArrayOf(cx, cy, scale)
         return same
     }
@@ -41,11 +44,14 @@ data class SavedGrid(val w: Int, val h: Int, val a: Float, val b: Float, val c: 
     companion object {
         /** Null ved en tom eller ødelagt værdi: så kalibreres der bare igen. */
         fun parse(s: String?): SavedGrid? {
-            val t = s?.split(",")?.takeIf { it.size == 5 } ?: return null
-            val w = t[0].toIntOrNull() ?: return null
-            val h = t[1].toIntOrNull() ?: return null
-            val f = t.drop(2).map { v -> v.toFloatOrNull()?.takeIf { it.isFinite() } ?: return null }
-            return SavedGrid(w, h, f[0], f[1], f[2]).takeIf { w > 0 && h > 0 && f[2] > 0f }
+            val t = s?.split(",")?.takeIf { it.size == SAVED_FIELDS } ?: return null
+            val w = t[0].toIntOrNull()
+            val h = t[1].toIntOrNull()
+            val f = t.drop(2).mapNotNull { v -> v.toFloatOrNull()?.takeIf { it.isFinite() } }
+            return if (w == null || h == null || f.size < SAVED_FIELDS - 2) null
+            else SavedGrid(w, h, f[0], f[1], f[2]).takeIf { w > 0 && h > 0 && f[2] > 0f }
         }
+
+        private const val SAVED_FIELDS = 5
     }
 }

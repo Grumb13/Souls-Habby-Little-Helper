@@ -28,7 +28,10 @@ class GameTest {
     private fun scaled(img: BufferedImage, f: Double): BufferedImage {
         val out = BufferedImage((img.width * f).toInt(), (img.height * f).toInt(), BufferedImage.TYPE_INT_RGB)
         val g = out.createGraphics()
-        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        g.setRenderingHint(
+            java.awt.RenderingHints.KEY_INTERPOLATION,
+            java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR
+        )
         g.drawImage(img, 0, 0, out.width, out.height, null)
         g.dispose()
         return out
@@ -80,7 +83,7 @@ class GameTest {
     }
 
     /**
-     * Marcos skærmbilleder fra rigtigt spil: Hold er FYLDT (lille, mørkere blok). Den gamle detektor
+     * Skærmbilleder fra rigtigt spil: Hold er FYLDT (lille, mørkere blok). Den gamle detektor
      * så Hold som tom og bad om "Tap Hold" igen og igen. Billederne har vores egen ring og prik
      * ovenpå Hold; detektoren skal tåle det.
      */
@@ -107,7 +110,7 @@ class GameTest {
     }
 
     /** Dæk en del af brættet med en mørk flade (som en popup eller et banner). */
-    private fun covered(img: BufferedImage, g: BoardGrid, x0: Float, y0: Float, x1: Float, y1: Float): Pixels {
+    private fun covered(img: BufferedImage, x0: Float, y0: Float, x1: Float, y1: Float): Pixels {
         val copy = BufferedImage(img.width, img.height, BufferedImage.TYPE_INT_RGB)
         copy.createGraphics().apply { drawImage(img, 0, 0, null); color = java.awt.Color(30, 24, 40)
             fillRect(x0.toInt(), y0.toInt(), (x1 - x0).toInt(), (y1 - y0).toInt()); dispose() }
@@ -119,13 +122,18 @@ class GameTest {
         val g = Calibrator.find(pixels(img))!!
         val midX = g.x0 + 2f * g.pitch
         // Venstre halvdel dækket (ca. 2,5 felter): afvises.
-        assertTrue(!Calibrator.verify(covered(img, g, g.left - 5, g.top - 5, midX, g.bottom + 5), g))
+        assertTrue(!Calibrator.verify(covered(img, g.left - 5, g.top - 5, midX, g.bottom + 5), g))
         // Et lille område (ét felt over et kryds): godtages stadig.
         val cx = g.x0 + 1.5f * g.pitch; val cy = g.y0 + 1.5f * g.pitch
-        assertTrue(Calibrator.verify(covered(img, g, cx - g.pitch / 2, cy - g.pitch / 2, cx + g.pitch / 2, cy + g.pitch / 2), g))
+        assertTrue(
+            Calibrator.verify(
+                covered(img, cx - g.pitch / 2, cy - g.pitch / 2, cx + g.pitch / 2, cy + g.pitch / 2),
+                g
+            )
+        )
         // En forhåndsvisning lidt større end et felt (1,1 × pitch) over et kryds: godtages også.
         val h = 0.55f * g.pitch
-        assertTrue(Calibrator.verify(covered(img, g, cx - h, cy - h, cx + h, cy + h), g))
+        assertTrue(Calibrator.verify(covered(img, cx - h, cy - h, cx + h, cy + h), g))
     }
 
     @Test fun shapesMatchGameTips() {

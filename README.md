@@ -51,11 +51,16 @@ All 6 event tools run on your phone. Their logic was tested in **70,000+ simulat
 
 ## Install
 
-Requires **Android 11 or newer** and a 64-bit Android system (arm64-v8a or x86_64).
+Requires **Android 11 or newer**. There are two files, and both have the same features:
+
+| File ends with | Use it for |
+| --- | --- |
+| `_arm64.apk` | Almost every phone. Try this one first. |
+| `_arm32.apk` | Phones with 32-bit Android, such as Samsung Galaxy A02 and A11. Use it if the arm64 file will not install. |
 
 Use **Practice** to try a tool without opening the game. On a Sweet Gift Golden Board, tap a hero picture to prioritise that hero, or choose **Any** for overall gold rewards. **Change** lets you pick again while swaps remain.
 
-1. Download and install the latest APK from [Releases](../../releases).
+1. Download and install the latest APK for your phone from [Releases](../../releases).
 2. Open the app → **Settings** → enable the **Accessibility Service**.
    - *Android 13+ tip:* if the toggle is greyed out, open **App info → ⋮ → Allow restricted settings** first.
 3. Set battery usage to **Unrestricted** so Android does not kill the floating bubble in the background.
@@ -64,7 +69,7 @@ Use **Practice** to try a tool without opening the game. On a Sweet Gift Golden 
 
 ## Build & Test
 
-Built with **plain Android SDK (no AndroidX)**, Kotlin, Rust and Gradle. Use JDK 21, SDK 37 and Android NDK 28.2.13676358. With stable Rust installed, run `rustup target add aarch64-linux-android x86_64-linux-android`. Alternatively, add `-PnoRust` to Gradle for a Kotlin-only build without Rust or the NDK.
+Built with **plain Android SDK (no AndroidX)**, Kotlin, Rust and Gradle. Use JDK 21, SDK 37 and Android NDK 28.2.13676358. With stable Rust installed, run `rustup target add aarch64-linux-android armv7-linux-androideabi`. To run it in an x86_64 emulator, also add `x86_64-linux-android` and build with `-Pemulator`. Alternatively, add `-PnoRust` to Gradle for a Kotlin-only build without Rust or the NDK.
 
 ```sh
 ./gradlew assembleDebug testDebugUnitTest

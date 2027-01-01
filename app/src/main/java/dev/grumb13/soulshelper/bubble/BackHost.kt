@@ -17,7 +17,12 @@ import android.window.OnBackInvokedDispatcher
  * [immersive]: spillet har skjult statuslinjen; den skal ikke dukke op, fordi fokus flytter hertil.
  */
 @SuppressLint("ViewConstructor")
-class BackHost(ctx: Context, val content: View, private val immersive: Boolean, private val onBack: () -> Unit) : FrameLayout(ctx) {
+class BackHost(
+    ctx: Context,
+    val content: View,
+    private val immersive: Boolean,
+    private val onBack: () -> Unit
+) : FrameLayout(ctx) {
     private var callback: OnBackInvokedCallback? = null
 
     init { addView(content, LayoutParams(-1, -1)) }
@@ -31,7 +36,10 @@ class BackHost(ctx: Context, val content: View, private val immersive: Boolean, 
         val handled = super.dispatchTouchEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val home = rootWindowInsets?.getInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures())?.bottom ?: 0
+                val home = rootWindowInsets?.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.mandatorySystemGestures()
+                )?.bottom
+                    ?: 0
                 fromBottom = e.y >= height - home
             }
             MotionEvent.ACTION_CANCEL -> if (fromBottom) back()
@@ -51,13 +59,15 @@ class BackHost(ctx: Context, val content: View, private val immersive: Boolean, 
             it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             it.hide(WindowInsets.Type.statusBars())   // ikke hjem-stregen: uden den kræver hjem og appvisning to strøg
         }
-        if (Build.VERSION.SDK_INT >= 33) callback = OnBackInvokedCallback { back() }.also {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) callback = OnBackInvokedCallback { back() }.also {
             findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
         }
     }
 
     override fun onDetachedFromWindow() {
-        if (Build.VERSION.SDK_INT >= 33) callback?.let { findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) callback?.let {
+            findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(it)
+        }
         callback = null
         super.onDetachedFromWindow()
     }

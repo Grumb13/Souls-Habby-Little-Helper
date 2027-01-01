@@ -29,7 +29,9 @@ class ScanDeciderTest {
     private fun r(mask: Int, cur: Shape?, hold: Shape?, unknown: Boolean = false, preview: Int = 0) =
         Detector.Result(mask, cur, hold, unknown, preview)
     private fun sug(res: Detector.Result?, target: Int = this.target): Suggestion? =
-        res?.takeUnless { it.isPreview }?.let { Solver.suggest(it.mask, it.current, it.hold, target, null, it.holdUnknown) }
+        res?.takeUnless { it.isPreview }?.let {
+            Solver.suggest(it.mask, it.current, it.hold, target, null, it.holdUnknown)
+        }
     private fun label(s: Suggestion?): String = when (s) {
         null -> "none"
         is Suggestion.Place -> "Place(h=${s.useHold},${s.shape},${s.row},${s.col})"
@@ -64,66 +66,93 @@ class ScanDeciderTest {
         }
         private fun idle(s: Suggestion?) = if (s == Suggestion.Done) 4000L else 2000L
         override fun onTouch(now: Long) { lastTouch = now; changes = 0; pendingKey = null }
-        override fun onReading(res: Detector.Result?, sug: Suggestion?, now: Long): Step {
-            if (res == null) {
-                if (coveredRuns++ == 0) coveredSince = now
-                var hide = false
-                if (coveredRuns == 3 && !hidden) { hidden = true; hide = true }
-                pendingKey = null; changes = 0
-                val away = now - coveredSince
-                val d = when { coveredRuns < 8 -> 350L; away < 60_000L -> 2000L; else -> 5000L }
-                return if (hide) Step.Hide(Reason.COVERED, d) else Step.Keep(d)
-            }
+        override fun onReading(res: Detector.Result?, sug: Suggestion?, now: Long): Step =
+            if (res == null) coveredReading(now) else regularReading(res, sug, now)
+
+        private fun coveredReading(now: Long): Step {
+            if (coveredRuns++ == 0) coveredSince = now
+            var hide = false
+            if (coveredRuns == 3 && !hidden) { hidden = true; hide = true }
+            pendingKey = null; changes = 0
+            val away = now - coveredSince
+            val d = when { coveredRuns < 8 -> 350L; away < 60_000L -> 2000L; else -> 5000L }
+            return if (hide) Step.Hide(Reason.COVERED, d) else Step.Keep(d)
+        }
+
+        private fun blockReading(res: Detector.Result): Step? {
+            if (res.current != null) { blockRuns = 0; return null }
+            if (res.isPreview) blockRuns = 0
+            return if (res.isPreview || blockRuns++ < 8) Step.Keep(if (res.isPreview) 1000L else 350L) else null
+        }
+
+        private fun regularReading(res: Detector.Result, sug: Suggestion?, now: Long): Step {
             coveredRuns = 0
-            if (res.current == null) {
-                if (res.isPreview) blockRuns = 0
-                if (res.isPreview || blockRuns++ < 8) return Step.Keep(if (res.isPreview) 1000L else 350L)
-            } else blockRuns = 0
+            val block = blockReading(res)
+            if (block != null) return block
             val key = "$target ${res.key}"
-            if (hidden && key == shownKey) {
+            return if (hidden && key == shownKey) {
                 pendingKey = null; changes = 0
-                return show(res, sug!!, idle(sug))
-            }
-            val old = shownRes
-            val step = if (sug != null && old != null && key != shownKey) oldClassify(old, res) else Kind.OTHER
-            when {
+                show(res, sug!!, idle(sug))
+            } else when {
                 key == shownKey -> {
                     pendingKey = null; changes = 0
-                    if (now - lastTouch < 2000L) return Step.Keep(350L)
-                    return Step.Keep(idle(sug))
+                    Step.Keep(if (now - lastTouch < 2000L) 350L else idle(sug))
                 }
+                else -> pendingOrClassified(res, sug, key)
+            }
+        }
+
+        private fun pendingOrClassified(res: Detector.Result, sug: Suggestion?, key: String): Step {
+            val old = shownRes
+            val step = if (sug != null && old != null && key != shownKey) oldClassify(old, res) else Kind.OTHER
+            return when {
                 step != Kind.OTHER -> {
                     pendingKey = null; changes = 0
-                    return show(res, sug!!, 350L)
+                    show(res, sug!!, 350L)
                 }
-                key != pendingKey -> {
-                    pendingKey = key
-                    if (changes++ < 4) return Step.Keep(350L)
-                    pendingKey = null; changes = 0; shownKey = null; shownRes = null; hidden = false
-                    return Step.Settle(2000L)
-                }
+                key != pendingKey -> pendingChange(key)
                 else -> {
                     pendingKey = null; changes = 0
-                    return show(res, sug!!, idle(sug))
+                    show(res, sug!!, idle(sug))
                 }
             }
         }
 
+        private fun pendingChange(key: String): Step {
+            pendingKey = key
+            if (changes++ < 4) return Step.Keep(350L)
+            pendingKey = null; changes = 0; shownKey = null; shownRes = null; hidden = false
+            return Step.Settle(2000L)
+        }
+
         /** v0.3.4 Transition.classify: PLACED without the new.current != old.current check. */
         private fun oldClassify(old: Detector.Result, new: Detector.Result): Kind {
-            if (old.holdUnknown || new.holdUnknown || old.current == null || new.current == null) return Kind.OTHER
-            if (new.mask == old.mask) {
-                if (old.hold != null && new.current == old.hold && new.hold == old.current) return Kind.SWAP
-                if (old.hold == null && new.hold == old.current) return Kind.HOLD_FILLED
-                return Kind.OTHER
-            }
+            if (unreadable(old, new)) return Kind.OTHER
+            return if (new.mask == old.mask) classifySameMask(old, new) else classifyPlaced(old, new)
+        }
+
+        private fun unreadable(old: Detector.Result, new: Detector.Result): Boolean {
+            if (old.holdUnknown || new.holdUnknown) return true
+            return old.current == null || new.current == null
+        }
+
+        private fun classifySameMask(old: Detector.Result, new: Detector.Result): Kind = when {
+            old.hold != null && new.current == old.hold && new.hold == old.current -> Kind.SWAP
+            old.hold == null && new.hold == old.current -> Kind.HOLD_FILLED
+            else -> Kind.OTHER
+        }
+
+        private fun classifyPlaced(old: Detector.Result, new: Detector.Result): Kind {
             if (new.mask and old.mask != old.mask) return Kind.OTHER
-            for ((shape, holdAfter) in listOf(old.current to old.hold, old.hold to old.current)) {
-                if (shape == null || new.hold != holdAfter) continue
-                for (rr in 0 until Board.N) for (cc in 0 until Board.N)
-                    if (Board.isValid(old.mask, shape, rr, cc) && Board.place(old.mask, shape, rr, cc) == new.mask) return Kind.PLACED
+            val placed = listOf(old.current to old.hold, old.hold to old.current).any { (shape, holdAfter) ->
+                shape != null && new.hold == holdAfter &&
+                    (0 until Board.N).any { rr ->
+                        (0 until Board.N).any { cc ->
+                            Board.isValid(old.mask, shape, rr, cc) && Board.place(old.mask, shape, rr, cc) == new.mask
+                        }
+                    }
             }
-            return Kind.OTHER
+            return if (placed) Kind.PLACED else Kind.OTHER
         }
     }
 
@@ -169,7 +198,8 @@ class ScanDeciderTest {
             // A real placement with a newly drawn block of another shape is still trusted.
             val newCur = r(board19 or (1 shl i), Shape.T, Shape.PLUS)
             val valid = (0 until Board.N).any { rr -> (0 until Board.N).any { cc ->
-                Board.isValid(board19, Shape.O, rr, cc) && Board.place(board19, Shape.O, rr, cc) == (board19 or (1 shl i)) } }
+                Board.isValid(board19, Shape.O, rr, cc) &&
+                    Board.place(board19, Shape.O, rr, cc) == (board19 or (1 shl i)) } }
             if (valid) assertEquals(Kind.PLACED, Transition.classify(old, newCur))
         }
         assertEquals("a glare leaves the same current block; must not fast-publish PLACED", 0, placed)
@@ -185,7 +215,10 @@ class ScanDeciderTest {
         val first = nw.onReading(fin, sug(fin), t + 350)
         assertFalse("Done shown on the first (unconfirmed) reading: $first", first is Step.Show)
         val second = nw.onReading(fin, sug(fin), t + 700)
-        assertTrue("Done after two identical readings, got $second", second is Step.Show && second.sug == Suggestion.Done)
+        assertTrue(
+            "Done after two identical readings, got $second",
+            second is Step.Show && second.sug == Suggestion.Done
+        )
     }
 
     @Test fun doneIsNeverShownWhenTheBlockBoxIsUnreadable() {
@@ -197,14 +230,19 @@ class ScanDeciderTest {
         }
         val legacy = LegacyLoop(target); val t0 = seed(legacy, r(board19, Shape.O, Shape.PLUS))
         var legacyDone = false
-        for (k in 1..30) if (legacy.onReading(bad, sug(bad), t0 + k * 350L).let { it is Step.Show && it.sug == Suggestion.Done }) legacyDone = true
+        for (k in 1..30) if (legacy.onReading(bad, sug(bad), t0 + k * 350L).let {
+            it is Step.Show && it.sug == Suggestion.Done
+        }) legacyDone = true
         assertTrue("legacy loop falls through to Done", legacyDone)
     }
 
     @Test fun misreadPreviewAfterRealPreviewNeverBecomesDone() {
         val dec = NewLoop(target); var t = seed(dec, r(board19, Shape.O, Shape.PLUS))
         val prev = r(board19, null, null, preview = 7)
-        repeat(3) { t += 350; dec.onReading(prev, sug(prev), t).let { assertTrue(it is Step.Keep || it is Step.Preview) } }
+        repeat(3) {
+            t += 350
+            dec.onReading(prev, sug(prev), t).let { assertTrue(it is Step.Keep || it is Step.Preview) }
+        }
         val bad = r(board19 or Board.bit(1, 4), null, null, preview = 0)   // preview not recognised, 20 bits
         for (k in 1..25) {
             t += 350
@@ -232,6 +270,19 @@ class ScanDeciderTest {
 
     // ---------------------------------------------------------------- P2.2: stale hint on a new round
 
+    private class VisibilityTrack(var visible: Boolean) {
+        var stale = 0L
+        var firstShow = -1L
+
+        fun observe(step: Step, reading: Detector.Result, next: Detector.Result, t: Long) {
+            if (step is Step.Hide || step is Step.Settle) visible = false
+            if (step is Step.Show) {
+                visible = true
+                if (reading == next && firstShow < 0) firstShow = t
+            }
+        }
+    }
+
     @Test fun newEmptyBoardClearsOldHintAtOnce() {
         val doneBoard = r(board19 or Board.bit(1, 4), Shape.H3, Shape.O)
         assertEquals(Suggestion.Done, sug(doneBoard))
@@ -249,24 +300,21 @@ class ScanDeciderTest {
         val hide = nl.onReading(empty, null, tn)
         assertTrue("new loop hides stale hint at once, got $hide", hide is Step.Hide && hide.reason == Reason.STALE)
 
-        var visOld = true; var visNew = false
-        var staleOld = 0L; var staleNew = 0L
-        var firstShowOld = -1L; var firstShowNew = -1L
+        val old = VisibilityTrack(true); val nw = VisibilityTrack(false)
         for (k in 1..22) {
             tl += 350; tn += 350
             val reading = if (k <= 5) empty else next
-            if (reading == empty) { if (visOld) staleOld += 350; if (visNew) staleNew += 350 }
-            val sOld = legacy.onReading(reading, sug(reading), tl)
-            if (sOld is Step.Hide || sOld is Step.Settle) visOld = false
-            if (sOld is Step.Show) { visOld = true; if (reading == next && firstShowOld < 0) firstShowOld = tl }
-            val sNew = nl.onReading(reading, sug(reading), tn)
-            if (sNew is Step.Hide || sNew is Step.Settle) visNew = false
-            if (sNew is Step.Show) { visNew = true; if (reading == next && firstShowNew < 0) firstShowNew = tn }
+            if (reading == empty) {
+                if (old.visible) old.stale += 350
+                if (nw.visible) nw.stale += 350
+            }
+            old.observe(legacy.onReading(reading, sug(reading), tl), reading, next, tl)
+            nw.observe(nl.onReading(reading, sug(reading), tn), reading, next, tn)
         }
-        assertEquals("new loop must not show the old hint on the new empty board", 0L, staleNew)
-        assertTrue("old hint visible on the new board for >= 1.4 s: $staleOld ms", staleOld >= 1400)
-        assertEquals("both loops confirm the new block at the same time", firstShowOld, firstShowNew)
-        assertTrue("new block confirmed", firstShowNew > 0)
+        assertEquals("new loop must not show the old hint on the new empty board", 0L, nw.stale)
+        assertTrue("old hint visible on the new board for >= 1.4 s: ${old.stale} ms", old.stale >= 1400)
+        assertEquals("both loops confirm the new block at the same time", old.firstShow, nw.firstShow)
+        assertTrue("new block confirmed", nw.firstShow > 0)
     }
 
     // ---------------------------------------------------------------- P2.3: A/B livelock
@@ -359,7 +407,9 @@ class ScanDeciderTest {
             fun feed(x: Detector.Result?): Step { val s = d.onReading(x, sug(x), t); t += 350; return s }
             val a = r(board19, Shape.O, Shape.PLUS); feed(a); feed(a)
             var settled = false
-            for (c in 0 until 5) settled = feed(r(board19 and Board.bit(0, c).inv(), Shape.O, Shape.PLUS)) is Step.Settle
+            for (c in 0 until 5) settled = feed(
+                r(board19 and Board.bit(0, c).inv(), Shape.O, Shape.PLUS)
+            ) is Step.Settle
             assertTrue("noise must end in Settle", settled)
             val steps = List(10) { feed(next) }
             assertEquals("hidden exactly once for $next: $steps", 1, steps.count { it is Step.Hide })
@@ -383,8 +433,12 @@ class ScanDeciderTest {
         val x = r(board19 or Board.bit(1, 4), null, null)
         val steps = List(30) { d.onReading(x, sug(x), 700 + it * 350L) }
         assertEquals("$steps", 1, steps.count { it is Step.Hide })
-        assertTrue("gone within ${ScanDecider.HIDE_AFTER} readings: $steps", steps.indexOfFirst { it is Step.Hide } < ScanDecider.HIDE_AFTER)
-        assertEquals("$steps", listOf<Suggestion>(Suggestion.NoBlock), steps.filterIsInstance<Step.Show>().map { it.sug })
+        assertTrue("gone within ${ScanDecider.HIDE_AFTER} readings: $steps", steps.indexOfFirst {
+            it is Step.Hide
+        } < ScanDecider.HIDE_AFTER)
+        assertEquals("$steps", listOf<Suggestion>(Suggestion.NoBlock), steps.filterIsInstance<Step.Show>().map {
+            it.sug
+        })
         assertEquals(ScanDecider.PREVIEW_MS, steps.last().delayMs)
     }
 
@@ -395,10 +449,16 @@ class ScanDeciderTest {
             d.onReading(a, sug(a, goal), 0); d.onReading(a, sug(a, goal), 350)
             val x = r(((1 shl 25) - 1), null, null)
             val steps = List(30) { d.onReading(x, sug(x, goal), 700 + it * 350L) }
-            assertEquals("goal $goal: $steps", listOf<Suggestion>(Suggestion.Done), steps.filterIsInstance<Step.Show>().map { it.sug })
+            assertEquals("goal $goal: $steps", listOf<Suggestion>(
+                Suggestion.Done
+            ), steps.filterIsInstance<Step.Show>().map {
+                it.sug
+            })
         }
         // Skiftevis fuldt og næsten fuldt: aldrig to ens i træk, så aldrig Done.
-        val d = ScanDecider(25); val x = r(((1 shl 25) - 1), null, null); val y = r(Board.bit(2, 2).inv() and ((1 shl 25) - 1), null, null)
+        val d = ScanDecider(25)
+        val x = r(((1 shl 25) - 1), null, null)
+        val y = r(Board.bit(2, 2).inv() and ((1 shl 25) - 1), null, null)
         val flicker = List(40) { val z = if (it % 2 == 0) x else y; d.onReading(z, sug(z, 25), it * 350L) }
         assertTrue("$flicker", flicker.none { it is Step.Show && it.sug == Suggestion.Done })
     }
@@ -420,7 +480,9 @@ class ScanDeciderTest {
         fun feed(x: Detector.Result): Step { val s = d.onReading(x, sug(x), t); t += 350; return s }
         val a = r(board19, Shape.O, Shape.PLUS); val b = r(board19 or Board.bit(1, 4), Shape.O, Shape.PLUS)
         feed(a); feed(a)
-        repeat(8) { assertFalse(feed(if (it % 2 == 0) b else a).let { s -> s is Step.Show && s.sug == Suggestion.Done }) }
+        repeat(8) {
+            assertFalse(feed(if (it % 2 == 0) b else a).let { s -> s is Step.Show && s.sug == Suggestion.Done })
+        }
         feed(b)
         assertTrue(feed(b).let { it is Step.Show && it.sug == Suggestion.Done })
     }
@@ -523,14 +585,15 @@ class ScanDeciderTest {
         val recovery: List<Pair<Long, Long?>>,
     )
 
-    private fun metrics(timeline: List<Shown>, segs: List<Truth>): Metrics {
-        var wrongDone = 0L; var stale = 0L; var maxStale = 0L; var run = 0L; var judged = 0L; var blank = 0L
-        for (i in timeline.indices) {
-            val cur = timeline[i]
-            val until = if (i + 1 < timeline.size) timeline[i + 1].t else cur.t + 350
-            val dt = until - cur.t
-            val truth = truthAt(segs, cur.t) ?: continue
-            if (truth.sug == null) continue
+    private inner class MetricsAcc {
+        var wrongDone = 0L
+        var stale = 0L
+        var maxStale = 0L
+        var run = 0L
+        var judged = 0L
+        var blank = 0L
+
+        fun add(cur: Shown, truth: Truth, dt: Long) {
             judged += dt
             val ok = cur.key == truth.key && label(cur.sug) == label(truth.sug)
             if (cur.key == null) { blank += dt; run += dt }
@@ -538,19 +601,33 @@ class ScanDeciderTest {
             else run = 0
             if (run > maxStale) maxStale = run
         }
+    }
+
+    private fun metrics(timeline: List<Shown>, segs: List<Truth>): Metrics {
+        val acc = MetricsAcc()
+        for (i in timeline.indices) {
+            val cur = timeline[i]
+            val until = if (i + 1 < timeline.size) timeline[i + 1].t else cur.t + 350
+            val dt = until - cur.t
+            val truth = truthAt(segs, cur.t)
+            if (truth != null && truth.sug != null) acc.add(cur, truth, dt)
+        }
         val recovery = ArrayList<Pair<Long, Long?>>()
         for (s in segs) {
             if (s.sug == null) continue
-            val hit = timeline.firstOrNull { it.t >= s.start && it.t < s.end + 2000 && it.key == s.key && label(it.sug) == label(s.sug) }
+            val hit = timeline.firstOrNull {
+                it.t >= s.start && it.t < s.end + 2000 && it.key == s.key && label(it.sug) == label(s.sug)
+            }
             recovery.add(s.start to hit?.let { it.t - s.start })
         }
-        return Metrics(wrongDone, stale, maxStale, judged, blank, recovery)
+        return Metrics(acc.wrongDone, acc.stale, acc.maxStale, acc.judged, acc.blank, recovery)
     }
 
     private fun replayLine(name: String, m: Metrics, total: Long): String {
         val rec = m.recovery.map { it.second }
         val ok = rec.filterNotNull()
-        return "%-7s wrongDone=%4d ms  stale=%5d ms (max %4d)  blank=%5d ms  judged=%5d/%5d ms  recovery: n=%d ok=%d avg=%d ms max=%d ms  [%s]".format(
+        return ("%-7s wrongDone=%4d ms  stale=%5d ms (max %4d)  blank=%5d ms  judged=%5d/%5d ms  recovery: n=%d " +
+            "ok=%d avg=%d ms max=%d ms  [%s]").format(
             name, m.wrongDoneMs, m.staleMs, m.maxStaleMs, m.blankMs, m.judgedMs, total,
             rec.size, ok.size, if (ok.isEmpty()) -1 else ok.sum() / ok.size, ok.maxOrNull() ?: -1,
             rec.joinToString(",") { it?.toString() ?: "x" })
@@ -572,8 +649,13 @@ class ScanDeciderTest {
         val mo = metrics(oldTl, segs); val mn = metrics(newTl, segs)
         val out = buildString {
             appendLine("Replay of SOULS51.mp4 per-frame readings (v034-probe.txt, 250 ms, target=20)")
-            appendLine("Touches injected 150 ms before each stable board change (${touches.size} touches): scan at touch+150 and 350 ms cadence for 2 s.")
-            appendLine("Judged window: stable (>=3 frames) readable boards; truth = suggestion of the latest stable segment.")
+            appendLine(
+                "Touches injected 150 ms before each stable board change (${touches.size} touches): scan at " +
+                    "touch+150 and 350 ms cadence for 2 s."
+            )
+            appendLine(
+                "Judged window: stable (>=3 frames) readable boards; truth = suggestion of the latest stable segment."
+            )
             appendLine(replayLine("before", mo, total))
             appendLine(replayLine("after", mn, total))
             appendLine("Stable segments and recovery (segment start -> time to correct hint, x = never):")

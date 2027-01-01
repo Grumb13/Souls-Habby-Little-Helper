@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Souls Helper Rust</string>
-    <string name="service_label">Souls Helper Rust</string>
+    <string name="app_name">Souls Helper Test</string>
+    <string name="service_label">Souls Helper Test</string>
 </resources>

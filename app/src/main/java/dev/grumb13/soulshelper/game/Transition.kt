@@ -21,27 +21,39 @@ object Transition {
     }
 
     fun classify(old: Detector.Result, new: Detector.Result): Kind {
-        // Ukendt form eller manglende blok: ingen genvej.
-        if (old.holdUnknown || new.holdUnknown || old.current == null || new.current == null) return Kind.OTHER
-        if (new.mask == old.mask) {
-            if (old.hold != null && new.current == old.hold && new.hold == old.current) return Kind.SWAP
-            if (old.hold == null && new.hold == old.current) return Kind.HOLD_FILLED
-            return Kind.OTHER
+        val now = old.current
+        val next = new.current
+        return when {
+            // Ukendt form eller manglende blok: ingen genvej.
+            old.holdUnknown || new.holdUnknown -> Kind.OTHER
+            now == null || next == null -> Kind.OTHER
+            new.mask == old.mask -> sameBoard(old, new)
+            new.mask and old.mask != old.mask -> Kind.OTHER   // et vendt felt kan ikke blive uvendt
+            // En rigtig placering forbruger den aktuelle blok; spillet tegner en ny. Står der samme
+            // form igen, er det som oftest den samme blok + en fejlaflæst flise (en glint), og så må
+            // skridtet bekræftes som alt andet. En ægte placering med samme form koster blot 350 ms.
+            next != now && placed(old, now, new) -> Kind.PLACED
+            else -> Kind.OTHER
         }
-        if (new.mask and old.mask != old.mask) return Kind.OTHER   // et vendt felt kan ikke blive uvendt
-        val tries = buildList {
-            add(old.current to old.hold)                            // aktuel lagt, Hold uændret
-            if (old.hold != null) add(old.hold to old.current)      // byttet og lagt: den gamle aktuelle i Hold
-        }
-        var matched = false
-        for ((shape, holdAfter) in tries) {
-            if (new.hold != holdAfter) continue
-            for (r in 0 until Board.N) for (c in 0 until Board.N)
-                if (Board.isValid(old.mask, shape, r, c) && Board.place(old.mask, shape, r, c) == new.mask) matched = true
-        }
-        // En rigtig placering forbruger den aktuelle blok; spillet tegner en ny. Står der samme
-        // form igen, er det som oftest den samme blok + en fejlaflæst flise (en glint), og så må
-        // skridtet bekræftes som alt andet. En ægte placering med samme form koster blot 350 ms.
-        return if (matched && new.current != old.current) Kind.PLACED else Kind.OTHER
+    }
+
+    private fun sameBoard(old: Detector.Result, new: Detector.Result): Kind = when {
+        new.hold != old.current -> Kind.OTHER
+        old.hold == null -> Kind.HOLD_FILLED
+        new.current == old.hold -> Kind.SWAP
+        else -> Kind.OTHER
+    }
+
+    /** Er den aktuelle blok lagt (Hold uændret), eller er der byttet og lagt (den gamle aktuelle i Hold)? */
+    private fun placed(old: Detector.Result, now: Shape, new: Detector.Result): Boolean {
+        val hold = old.hold
+        return new.hold == hold && fits(old.mask, now, new.mask) ||
+            hold != null && new.hold == now && fits(old.mask, hold, new.mask)
+    }
+
+    private fun fits(before: Int, shape: Shape, after: Int): Boolean {
+        for (r in 0 until Board.N) for (c in 0 until Board.N)
+            if (Board.isValid(before, shape, r, c) && Board.place(before, shape, r, c) == after) return true
+        return false
     }
 }

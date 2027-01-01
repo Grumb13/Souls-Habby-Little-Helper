@@ -81,7 +81,15 @@ sealed interface Suggestion {
      * Placér [shape] med det trykkede felt i ([row], [col]). [useHold]: tryk først Hold (bytter).
      * [movesLeft]: forventet antal placeringer til målet inkl. denne, eller null (ingen tabel).
      */
-    data class Place(val useHold: Boolean, val shape: Shape, val row: Int, val col: Int, val newCells: Int, val gain: Int, val movesLeft: Float? = null) : Suggestion
+    data class Place(
+        val useHold: Boolean,
+        val shape: Shape,
+        val row: Int,
+        val col: Int,
+        val newCells: Int,
+        val gain: Int,
+        val movesLeft: Float? = null
+    ) : Suggestion
     data class PutInHold(val shape: Shape) : Suggestion
     /** Kun mål 25, når kisten er hentet: Flip All er billigere end at lægge flere blokke. [tickets]: forventet pris. */
     data class FlipAll(val tickets: Int) : Suggestion
@@ -116,111 +124,53 @@ object Solver {
      * så spillet godtager dem, selv om et andet felt er fejlaflæst. Kun vurderingen bruger
      * [Board.core], når brættet er umuligt.
      */
-    fun suggest(mask: Int, current: Shape?, hold: Shape?, target: Int, table: LuckyTable? = null,
-                holdUnknown: Boolean = false): Suggestion {
+    @Suppress("LongParameterList") // kaldt fra HelperService, Compare og tests med 5-6 argumenter
+    fun suggest(
+        mask: Int, current: Shape?, hold: Shape?, target: Int, table: LuckyTable? = null,
+        holdUnknown: Boolean = false,
+    ): Suggestion = when {
         // Et umuligt bræt (fejlaflæst felt) må ikke udløse "færdig" alene på det tal.
-        if (Board.count(mask) >= target && (Board.isPossible(mask) || Board.count(Board.core(mask)) >= target)) return Suggestion.Done
-        if (current == null) return Suggestion.NoBlock
-        // Ét felt mangler: Flip All (0,8) er altid billigere end den billigste placering (1).
-        // Ved ukendt Hold undertrykkes Flip All under 24/25, da den ulæste Hold-blok kan være billigere.
-        val allowFlip = target == Board.CELLS && Board.isPossible(mask) && (!holdUnknown || Board.count(mask) >= Board.CELLS - 1)
-        val flip = if (allowFlip) LuckyTable.flipCost(Board.count(mask)) else Float.POSITIVE_INFINITY
-        if (flip < 1f) return flipAll(mask)
-        val t = table?.takeIf { it.target == target }
-        if (hold == null && !holdUnknown) {
-            // Når den aktuelle blok når målet nu, er et tryk på Hold først bare et ekstra tryk.
-            finishNow(mask, current, target)?.let { return it }
-            // Ved 20..23/25 med tom Hold: hvis selv et gratis træk fra Hold i snit ikke slår Flip All, så spring PutInHold over.
-            if (t != null && flip.isFinite()) {
+        Board.count(mask) >= target &&
+            (Board.isPossible(mask) || Board.count(Board.core(mask)) >= target) -> Suggestion.Done
+        current == null -> Suggestion.NoBlock
+        else -> {
+            // Ét felt mangler: Flip All (0,8) er altid billigere end den billigste placering (1).
+            // Ved ukendt Hold undertrykkes Flip All under 24/25, da den ulæste Hold-blok kan være billigere.
+            val flip = SolverSearch.flipCost(mask, target, holdUnknown)
+            val t = table?.takeIf { it.target == target }
+            when {
+                flip < 1f -> flipAll(mask)
+                hold == null && !holdUnknown -> withEmptyHold(mask, current, target, t, flip)
+                t != null -> withTable(mask, current, hold, t, flip)
+                else -> SolverSearch.greedy(mask, current, hold)
+            }
+        }
+    }
+
+    /** Tom Hold: fyld den, medmindre den aktuelle blok eller Flip All er bedre nu. */
+    private fun withEmptyHold(mask: Int, current: Shape, target: Int, t: LuckyTable?, flip: Float): Suggestion {
+        // Når den aktuelle blok når målet nu, er et tryk på Hold først bare et ekstra tryk.
+        val finish = SolverSearch.finishNow(mask, current, target)
+        return when {
+            finish != null -> finish
+            t == null || !flip.isFinite() -> Suggestion.PutInHold(current)
+            else -> {
+                // Ved 20..23/25 med tom Hold: hvis selv et gratis træk fra Hold i snit ikke slår Flip All, så
+                // spring PutInHold over.
                 t.prepare(Board.core(mask))
                 val holdEv = t.w(Board.core(mask), current)
-                if (holdEv != null && flip <= holdEv + TIE) return flipAll(mask)
+                if (holdEv != null && flip <= holdEv + SolverSearch.TIE)
+                    flipAll(mask)
+                else Suggestion.PutInHold(current)
             }
-            return Suggestion.PutInHold(current)
         }
-        if (t != null) optimal(mask, current, hold, t)?.let { return if (flip < it.movesLeft!! - TIE) flipAll(mask) else it }
-        return greedy(mask, current, hold)
+    }
+
+    /** Med tabel: den optimale placering, eller Flip All hvis den er billigere. */
+    private fun withTable(mask: Int, current: Shape, hold: Shape?, t: LuckyTable, flip: Float): Suggestion {
+        val best = SolverSearch.optimal(mask, current, hold, t) ?: return SolverSearch.greedy(mask, current, hold)
+        return if (flip < best.movesLeft!! - SolverSearch.TIE) flipAll(mask) else best
     }
 
     private fun flipAll(mask: Int) = Suggestion.FlipAll(LuckyTable.FLIP_TICKETS * (Board.CELLS - Board.count(mask)))
-
-    /** Så tæt på hinanden regnes to træk for lige gode (under tabellens afrunding, 1/8192). */
-    private const val TIE = 5e-5f
-
-    /**
-     * Forventet rest efter et træk. Kan brættet ikke nås i spillet (fejlaflæst felt), bruges den
-     * del, der kan ([Board.core]); de uforklarede felter regnes som uvendte. Det er et forsigtigt
-     * skøn: flere vendte felter er aldrig værre. [hold] null = ukendt: gennemsnit over de 5 former.
-     */
-    private fun value(table: LuckyTable, after: Int, hold: Shape?): Float? {
-        if (hold == null) {
-            var sum = 0f
-            for (h in Shape.entries) sum += value(table, after, h) ?: return null
-            return sum / Shape.entries.size
-        }
-        // core(after) == after for ethvert muligt bræt, og alle mulige bræt står i tabellen.
-        // For et umuligt bræt tæller de uforklarede felter ikke med (heller ikke mod målet).
-        return table.w(Board.core(after), hold)
-    }
-
-    /**
-     * Laveste forventede rest ifølge tabellen, som selv tæller linjer, ekstra felter og prikkens felt
-     * med. Først findes den laveste værdi, så vælges blandt de træk, der er lige så gode: prikken på et
-     * uvendt felt, flere nye felter nu, aktuel blok (sparer et tryk).
-     */
-    private fun optimal(mask: Int, current: Shape, hold: Shape?, table: LuckyTable): Suggestion.Place? {
-        table.prepare(Board.core(mask))
-        val moves = ArrayList<Suggestion.Place>()
-        val options = if (hold == null) listOf(false to current) else listOf(false to current, true to hold)
-        for ((useHold, shape) in options) {
-            val holdAfter = if (useHold) current else hold
-            for (r in 0 until Board.N) for (c in 0 until Board.N) {
-                if (!Board.isValid(mask, shape, r, c)) continue
-                val after = Board.place(mask, shape, r, c)
-                val rest = value(table, after, holdAfter) ?: return null
-                val cost = 1f + rest + if (freeAnchor(mask, r, c)) 0f else table.dotCost
-                moves += Suggestion.Place(useHold, shape, r, c, after and mask.inv(), Board.count(after) - Board.count(mask), cost)
-            }
-        }
-        val least = moves.minOfOrNull { it.movesLeft!! } ?: return null
-        return moves.filter { it.movesLeft!! <= least + TIE }
-            .maxWith(compareBy({ freeAnchor(mask, it.row, it.col) }, { it.gain }, { !it.useHold }))
-    }
-
-    /** Er feltet, spilleren skal trykke på, endnu ikke vendt? (Om spillet godtager et vendt felt, er ikke afprøvet.) */
-    private fun freeAnchor(mask: Int, r: Int, c: Int) = mask and Board.bit(r, c) == 0
-
-    /** En placering af [current], der når [target] med det samme (flest belønninger), ellers null. */
-    private fun finishNow(mask: Int, current: Shape, target: Int): Suggestion.Place? {
-        val wins = ArrayList<Suggestion.Place>()
-        for (r in 0 until Board.N) for (c in 0 until Board.N) {
-            if (!Board.isValid(mask, current, r, c)) continue
-            val after = Board.place(mask, current, r, c)
-            if (Board.count(Board.core(after)) < target) continue
-            wins += Suggestion.Place(false, current, r, c, after and mask.inv(), Board.count(after) - Board.count(mask), 1f)
-        }
-        return wins.maxWithOrNull(compareBy({ freeAnchor(mask, it.row, it.col) }, { Board.fullLines(mask or it.newCells) }, { it.gain }))
-    }
-
-    /** Reserve uden tabel (eller ved en fejlaflæst, umulig stilling): flest nye felter nu. */
-    private fun greedy(mask: Int, current: Shape, hold: Shape?): Suggestion {
-        var best: Suggestion.Place? = null
-        var bestScore = Int.MIN_VALUE
-        val options = if (hold == null) listOf(false to current) else listOf(false to current, true to hold)
-        for ((useHold, shape) in options) {
-            for (r in 0 until Board.N) for (c in 0 until Board.N) {
-                if (!Board.isValid(mask, shape, r, c)) continue
-                val after = Board.place(mask, shape, r, c)
-                val gain = Board.count(after) - Board.count(mask)
-                // Flest nye felter først, så prikken på et uvendt felt, så fuldførte linjer, så hellere den aktuelle blok.
-                val score = gain * 1000 + (if (freeAnchor(mask, r, c)) 100 else 0) + Board.fullLines(after) * 10 + if (useHold) 0 else 1
-                if (score > bestScore) {
-                    bestScore = score
-                    best = Suggestion.Place(useHold, shape, r, c, after and mask.inv(), gain)
-                }
-            }
-        }
-        // Ingen lovlig placering kan kun ske på et fuldt bræt; under målet er det en fejlaflæsning.
-        return best ?: if (Board.count(mask) == Board.CELLS) Suggestion.Done else Suggestion.NoBlock
-    }
 }

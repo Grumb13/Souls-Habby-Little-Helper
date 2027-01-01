@@ -1,10 +1,16 @@
 package dev.grumb13.soulshelper.collage
 
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CollageTest {
-    private fun full(teams: Int = 3, gear: Boolean = true) = CollageState(teams, gear).apply { var id = 1L; while (current != null) take(id++) }
+    private fun full(teams: Int = 3, gear: Boolean = true) = CollageState(teams, gear).apply {
+        var id = 1L
+        while (current != null) take(id++)
+    }
     private fun s(t: Int, p: Int) = Slot(t, p)
 
     @Test fun orderIsTeamThenGear() {
@@ -59,7 +65,9 @@ class CollageTest {
         val c = full()
         c.retake(listOf(s(1, 0)), back = true)
         assertTrue(c.retaking); assertEquals(3L, c.shot(s(1, 0)))
-        assertTrue("tilbage til billederne", c.cancelRetake()); assertFalse(c.retaking); assertEquals(3L, c.shot(s(1, 0)))
+        assertTrue("tilbage til billederne", c.cancelRetake())
+        assertFalse(c.retaking)
+        assertEquals(3L, c.shot(s(1, 0)))
         c.retake(listOf(s(1, 0)), back = true)
         assertTrue(c.take(50)); assertEquals(50L, c.shot(s(1, 0))); assertTrue(3L in c.refs())
         c.undo(); assertEquals(3L, c.shot(s(1, 0)))
@@ -94,49 +102,88 @@ class CollageTest {
         val d = CollageState.decode(c.encode()) { true }
         assertEquals(c.encode(), d.encode()); assertEquals(s(2, 1), d.current)
         assertEquals("en fil, der er væk, giver en tom plads", 6, CollageState.decode(c.encode()) { it != 1L }.taken)
-        for (bad in listOf(null, "", "x", "9;1;", "2;1;7-0:3 a-b:c 0-0:4")) CollageState.decode(bad) { true }.let { assertTrue(it.teams in 1..5); assertTrue(it.taken <= 1) }
+        for (bad in listOf(null, "", "x", "9;1;", "2;1;7-0:3 a-b:c 0-0:4")) CollageState.decode(bad) { true }.let {
+            assertTrue(it.teams in 1..5)
+            assertTrue(it.taken <= 1)
+        }
     }
 
-    @Test fun clearForgetsEverything() { val c = full(); c.clear(); assertEquals(0, c.taken); assertTrue(c.refs().isEmpty()); assertEquals(3, c.teams) }
+    @Test fun clearForgetsEverything() {
+        val c = full()
+        c.clear()
+        assertEquals(0, c.taken)
+        assertTrue(c.refs().isEmpty())
+        assertEquals(3, c.teams)
+    }
 
     // ---------------------------------------------------------------- mål
 
+    private fun inside(c: CollageLayout.Cell, l: CollageLayout) =
+        c.x >= 0 && c.y >= 0 && c.x + c.w <= l.width + 0.1f && c.y + c.h <= l.height + 0.1f
+
+    private fun apart(a: CollageLayout.Cell, b: CollageLayout.Cell) =
+        a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+
+    private fun nameOnPicture(t: CollageLayout.Label, c: CollageLayout.Cell) =
+        t.y > c.y && t.y < c.y + c.h && t.x >= c.x && t.x < c.x + c.w
+
     private fun check(l: CollageLayout) {
-        for (c in l.cells) { assertTrue(c.x >= 0 && c.y >= 0 && c.x + c.w <= l.width + 0.1f && c.y + c.h <= l.height + 0.1f) }
+        for (c in l.cells) assertTrue(inside(c, l))
         for (a in l.cells) for (b in l.cells) if (a !== b)
-            assertTrue("felter overlapper", a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)
-        for (t in l.labels) for (c in l.cells) assertFalse("navn oven i billede", t.y > c.y && t.y < c.y + c.h && t.x >= c.x && t.x < c.x + c.w)
+            assertTrue("felter overlapper", apart(a, b))
+        for (t in l.labels) for (c in l.cells) assertFalse("navn oven i billede", nameOnPicture(t, c))
     }
 
     @Test fun rowsForEveryCount() {
-        assertEquals(listOf(listOf(1), listOf(2), listOf(2, 1), listOf(2, 2), listOf(2, 2, 1)), (1..5).map { CollageLayout.rows(it, true) })
-        assertEquals(listOf(listOf(1), listOf(2), listOf(3), listOf(4), listOf(3, 2)), (1..5).map { CollageLayout.rows(it, false) })
+        assertEquals(listOf(listOf(1), listOf(2), listOf(2, 1), listOf(2, 2), listOf(2, 2, 1)), (1..5).map {
+            CollageLayout.rows(it, true)
+        })
+        assertEquals(listOf(listOf(1), listOf(2), listOf(3), listOf(4), listOf(3, 2)), (1..5).map {
+            CollageLayout.rows(it, false)
+        })
+    }
+
+    private fun checkLayout(n: Int, pages: List<Int>, names: Boolean, r: Float) {
+        val l = CollageLayout.of((0 until n).toList(), pages, { if (it == 0) r else 1.5f }, names, 1080f)
+        assertEquals(n * pages.size, l.cells.size); assertEquals(if (names) n else 0, l.labels.size)
+        check(l)
+        // Målene følger billedbredden, så loftet i CollageStore rammer præcist.
+        val half = CollageLayout.of((0 until n).toList(), pages, { if (it == 0) r else 1.5f }, names, 540f)
+        assertEquals(l.width / 2, half.width, 0.1f); assertEquals(l.height / 2, half.height, 0.1f)
+    }
+
+    private fun checkLayoutRatios(n: Int, pages: List<Int>, names: Boolean) {
+        for (r in listOf(2.2f, 1.04f)) checkLayout(n, pages, names, r)
     }
 
     @Test fun layoutFitsForEveryCount() {
-        for (n in 1..5) for (pages in listOf(listOf(0), listOf(0, 1))) for (names in listOf(false, true)) for (r in listOf(2.2f, 1.04f)) {
-            val l = CollageLayout.of((0 until n).toList(), pages, { if (it == 0) r else 1.5f }, names, 1080f)
-            assertEquals(n * pages.size, l.cells.size); assertEquals(if (names) n else 0, l.labels.size)
-            check(l)
-            // Målene følger billedbredden, så loftet i CollageStore rammer præcist.
-            val half = CollageLayout.of((0 until n).toList(), pages, { if (it == 0) r else 1.5f }, names, 540f)
-            assertEquals(l.width / 2, half.width, 0.1f); assertEquals(l.height / 2, half.height, 0.1f)
-        }
+        for (n in 1..5) for (pages in listOf(
+            listOf(0),
+            listOf(0, 1)
+        )) for (names in listOf(false, true)) checkLayoutRatios(n, pages, names)
+    }
+
+    private fun layoutAt(n: Int, pages: List<Int>, r: Float, w: Float) =
+        CollageLayout.of((0 until n).toList(), pages, { r }, true, w)
+
+    private fun checkSavedPicture(n: Int, pages: List<Int>, r: Float) {
+        val k = layoutAt(n, pages, r, 1080f).let { CollageLayout.shrink(it.width, it.height) }
+        val l = layoutAt(n, pages, r, 1080f * k)
+        assertTrue("$n hold", maxOf(l.width, l.height) <= CollageLayout.MAX_SIDE + 0.5f); assertTrue(k <= 1f)
     }
 
     @Test fun savedPictureIsNeverTooLarge() {
         for (n in 1..5) for (pages in listOf(listOf(0), listOf(0, 1))) for (r in listOf(2.2f, 1.04f)) {
-            fun at(w: Float) = CollageLayout.of((0 until n).toList(), pages, { r }, true, w)
-            val k = at(1080f).let { CollageLayout.shrink(it.width, it.height) }
-            val l = at(1080f * k)
-            assertTrue("$n hold", maxOf(l.width, l.height) <= CollageLayout.MAX_SIDE + 0.5f); assertTrue(k <= 1f)
+            checkSavedPicture(n, pages, r)
         }
         assertEquals(1f, CollageLayout.shrink(900f, 1200f), 0f)      // små billeder gøres aldrig større
     }
 
     @Test fun picturesAreNeverLoadedTooSmall() {
         assertEquals(1, CollageLayout.sample(1080, 1080f)); assertEquals(1, CollageLayout.sample(1080, 541f))
-        assertEquals(2, CollageLayout.sample(1080, 540f)); assertEquals(2, CollageLayout.sample(1080, 290f)); assertEquals(4, CollageLayout.sample(1080, 200f))
+        assertEquals(2, CollageLayout.sample(1080, 540f))
+        assertEquals(2, CollageLayout.sample(1080, 290f))
+        assertEquals(4, CollageLayout.sample(1080, 200f))
         assertEquals(1, CollageLayout.sample(0, 500f))
     }
 
@@ -157,8 +204,13 @@ class CollageTest {
 
     @Test fun fitNeverStretches() {
         val cell = CollageLayout.Cell(s(0, 0), 10f, 20f, 100f, 220f)
-        val (x, y, w, h) = cell.fit(200f, 240f)
-        assertEquals(200f / 240f, w / h, 0.001f); assertEquals(100f, w, 0.01f); assertEquals(10f, x, 0.01f); assertEquals(20f + (220f - 120f) / 2, y, 0.01f); assertEquals(120f, h, 0.01f)
+        val fit = cell.fit(200f, 240f)
+        val x = fit[0]; val y = fit[1]; val w = fit[2]; val h = fit[3]
+        assertEquals(200f / 240f, w / h, 0.001f)
+        assertEquals(100f, w, 0.01f)
+        assertEquals(10f, x, 0.01f)
+        assertEquals(20f + (220f - 120f) / 2, y, 0.01f)
+        assertEquals(120f, h, 0.01f)
     }
 
     @Test fun cropIsPercentOfTheHeight() {

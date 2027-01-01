@@ -10,7 +10,10 @@ import java.util.Random
 class PauseAndHopTest {
     private fun MimicTracker.see(open: Long, at: Int) = repeat(3) { onReading(MimicScanner.Reading(open, at)) }
 
-    /** To bomber, før hoppet er set: så ved vi ikke, hvilket hop der hører til hvilken bombe, og må ikke dømme reglen ude. */
+    /**
+     * To bomber, før hoppet er set: så ved vi ikke, hvilket hop der hører til hvilken bombe, og må ikke dømme reglen
+     * ude.
+     */
     @Test fun twoQuickBombsDoNotBreakTheRule() {
         val r = Random(5); var tried = 0
         repeat(3000) {
@@ -40,7 +43,10 @@ class PauseAndHopTest {
         try {
             repeat(400) { i ->
                 var open = Mimic.ALL
-                while (java.lang.Long.bitCount(open) > Mimic.CELLS - Mimic.HOLES) { val t = r.nextInt(Mimic.CELLS); if (t != 24) open = open and Mimic.bit(t).inv() }
+                while (java.lang.Long.bitCount(open) > Mimic.CELLS - Mimic.HOLES) {
+                    val t = r.nextInt(Mimic.CELLS)
+                    if (t != 24) open = open and Mimic.bit(t).inv()
+                }
                 val bombs = 2 + i % 6
                 Native.on = false; val kotlin = Mimic.advise(open, 24, bombs)
                 Native.on = true
@@ -56,7 +62,10 @@ class PauseAndHopTest {
         assertNull(t.planned)
     }
 
-    /** En fejl i Kotlin, mens Rust spørger, om svaret stadig skal bruges, skal komme tilbage som en fejl og ikke lukke appen. */
+    /**
+     * En fejl i Kotlin, mens Rust spørger, om svaret stadig skal bruges, skal komme tilbage som en fejl og ikke lukke
+     * appen.
+     */
     @Test(expected = IllegalStateException::class) fun errorWhileAskingComesBack() {
         assumeTrue(!java.lang.Boolean.getBoolean("souls.noRust"))
         assertTrue("Rust library missing", Native.loaded)

@@ -74,22 +74,27 @@ class BingoTest {
      * her spilles med [Bingo.advise] selv for at se, at de passer.
      */
     @Category(Slow::class) @Test fun goalOdds() {
-        for ((goal, three, four, mean) in listOf(
+        for (o in listOf(
             Odds(Bingo.Goal.MOST_BINGOS, 0.9667, 0.2585, 3.2252), Odds(Bingo.Goal.CHEST_4, 0.9472, 0.2624, 3.2095))) {
             val rnd = Random(11); val n = 800; var a3 = 0; var a4 = 0; var sum = 0
             repeat(n) {
                 var m = 0
                 while (Integer.bitCount(m) < Bingo.OPENED) {
-                    m = m or (1 shl Bingo.advise(m, goal)!!.cell)
+                    m = m or (1 shl Bingo.advise(m, o.goal)!!.cell)
                     var c: Int
                     do c = rnd.nextInt(25) while (m shr c and 1 == 1)
                     m = m or (1 shl c)
                 }
-                val b = minOf(Bingo.bingos(m), Bingo.TOP); sum += b; if (b >= 3) a3++; if (b >= 4) a4++
+                val b = minOf(Bingo.bingos(m), Bingo.TOP)
+                sum += b
+                if (b >= 3) a3++
+                if (b >= 4) a4++
             }
-            println("bingo: $goal 3+ ${a3 * 100.0 / n} % · 4 ${a4 * 100.0 / n} % · snit ${sum.toDouble() / n}")
+            println("bingo: ${o.goal} 3+ ${a3 * 100.0 / n} % · 4 ${a4 * 100.0 / n} % · snit ${sum.toDouble() / n}")
             // Omkring fire standardafvigelser.
-            assertEquals(three, a3.toDouble() / n, 0.032); assertEquals(four, a4.toDouble() / n, 0.062); assertEquals(mean, sum.toDouble() / n, 0.075)
+            assertEquals(o.three, a3.toDouble() / n, 0.032)
+            assertEquals(o.four, a4.toDouble() / n, 0.062)
+            assertEquals(o.mean, sum.toDouble() / n, 0.075)
         }
     }
 
@@ -106,7 +111,11 @@ class BingoTest {
     private fun pixels(img: BufferedImage, w: Int = img.width): Pixels {
         val h = img.height * w / img.width
         val o = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
-        o.createGraphics().apply { setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC); drawImage(img, 0, 0, w, h, null); dispose() }
+        o.createGraphics().apply {
+            setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            drawImage(img, 0, 0, w, h, null)
+            dispose()
+        }
         return Pixels(w, h, o.getRGB(0, 0, w, h, null, 0, w))
     }
 
@@ -136,7 +145,9 @@ class BingoTest {
     }
 
     @Category(Slow::class) @Test fun otherScreensAreRejected() {
-        val files = listOf("../../database/sources", "../../test-images").flatMap { File(it).listFiles()?.toList().orEmpty() }
+        val files = listOf("../../database/sources", "../../test-images").flatMap {
+            File(it).listFiles()?.toList().orEmpty()
+        }
             .filter { it.extension in setOf("png", "jpg") && !it.name.startsWith("bingo_") }
         assumeTrue("skærmbilleder mangler", files.isNotEmpty())
         var worst = 0f; var seen = 0
@@ -151,15 +162,33 @@ class BingoTest {
 
     // ------------------------------------------------------------------ tegnet plade (virker også uden billeder)
 
-    private fun board(open: Int, w: Int = 1080, h: Int = 2400, cy: Float = 0.547f, dim: Float = 1f, glow: Int = 0): Pixels {
+    private class BoardStyle(
+        val w: Int = 1080,
+        val h: Int = 2400,
+        val cy: Float = 0.547f,
+        val dim: Float = 1f,
+        val glow: Int = 0
+    )
+
+    private fun board(open: Int, style: BoardStyle = BoardStyle()): Pixels {
+        val w = style.w; val h = style.h; val cy = style.cy; val dim = style.dim; val glow = style.glow
         val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB); val g = img.createGraphics(); val k = w / 540f
-        fun c(rgb: Int) = Color(rgb).let { Color((it.red * dim).toInt(), (it.green * dim).toInt(), (it.blue * dim).toInt()) }
+        fun c(rgb: Int) = Color(rgb).let {
+            Color((it.red * dim).toInt(), (it.green * dim).toInt(), (it.blue * dim).toInt())
+        }
         g.color = c(0xC8A070); g.fillRect(0, 0, w, h)
         val x0 = w / 2f; val y0 = h * cy
-        g.color = c(0x645A4A); g.fillRect((x0 - 178 * k).toInt(), (y0 - 178 * k).toInt(), (356 * k).toInt(), (356 * k).toInt())
+        g.color = c(0x645A4A)
+        g.fillRect((x0 - 178 * k).toInt(), (y0 - 178 * k).toInt(), (356 * k).toInt(), (356 * k).toInt())
         for (i in 0 until 25) {
             val x = x0 + (i % 5 - 2) * 70 * k; val y = y0 + (i / 5 - 2) * 70 * k
-            g.color = c(when { glow shr i and 1 == 1 -> 0xC5AF7B; open shr i and 1 == 0 -> 0xDCAD68; i % 3 == 0 -> 0x502D67; i % 3 == 1 -> 0x433A32; else -> 0x741F10 })
+            g.color = c(when {
+                glow shr i and 1 == 1 -> 0xC5AF7B
+                open shr i and 1 == 0 -> 0xDCAD68
+                i % 3 == 0 -> 0x502D67
+                i % 3 == 1 -> 0x433A32
+                else -> 0x741F10
+            })
             g.fillRect((x - 32 * k).toInt(), (y - 32 * k).toInt(), (64 * k).toInt(), (64 * k).toInt())
         }
         g.dispose()
@@ -172,13 +201,13 @@ class BingoTest {
             var m = 0
             while (Integer.bitCount(m) < n) m = m or (1 shl rnd.nextInt(25))
             for ((w, h) in listOf(1080 to 2400, 1440 to 3120, 1080 to 1920)) {
-                val r = BingoScanner.find(board(m, w, h, 0.45f + rnd.nextFloat() * 0.12f))
+                val r = BingoScanner.find(board(m, BoardStyle(w = w, h = h, cy = 0.45f + rnd.nextFloat() * 0.12f)))
                 assertNotNull("$n $w", r); assertEquals(m, r!!.second)
             }
         }
         val at = BingoScanner.find(board(0))!!.first
-        assertNull(BingoScanner.read(board(0, dim = 0.5f), at))
-        assertNull(BingoScanner.read(board(31, glow = 31), at))
+        assertNull(BingoScanner.read(board(0, BoardStyle(dim = 0.5f)), at))
+        assertNull(BingoScanner.read(board(31, BoardStyle(glow = 31)), at))
     }
 
     // ------------------------------------------------------------------ fra billede til billede

@@ -4,7 +4,11 @@ package dev.grumb13.soulshelper.collage
  * Fejl fra billedfilerne eller Galleri, med en forklaring spilleren kan handle på. Ren Kotlin,
  * så teksten og inddelingen kan prøves uden Android.
  */
-class CollageError(val kind: Kind, detail: String? = null, cause: Throwable? = null) : Exception(detail ?: kind.name, cause) {
+class CollageError(
+    val kind: Kind,
+    detail: String? = null,
+    cause: Throwable? = null
+) : Exception(detail ?: kind.name, cause) {
     enum class Kind { STORAGE, MEDIA_STORE, OUT_OF_MEMORY, MISSING_PICTURE, EMPTY, UNKNOWN }
 
     val title: String get() = when (kind) {

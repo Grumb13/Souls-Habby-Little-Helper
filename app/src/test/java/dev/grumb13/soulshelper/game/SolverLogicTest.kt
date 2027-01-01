@@ -31,10 +31,10 @@ class SolverLogicTest {
         while (head < tail) {
             val m = queue[head++]
             for (c in covers) {
-                if (c and m.inv() == 0) continue          // ulovligt: vender intet nyt
                 val n = m or c
-                if (Board.count(n) >= target || seen[n]) continue
-                seen[n] = true; queue[tail++] = n
+                if (c and m.inv() != 0 && Board.count(n) < target && !seen[n]) {
+                    seen[n] = true; queue[tail++] = n
+                }
             }
         }
         return queue.copyOf(tail)
@@ -54,23 +54,29 @@ class SolverLogicTest {
     @Category(Slow::class) @Test fun tableCoversExactlyReachableBoards25() = checkCoverage(25)
 
     /** Målets regnestykke skrevet ud igen, uafhængigt af [LuckyTable]: hvad et nået mål er værd. */
-    private fun reward(t: LuckyTable, m: Int) = t.lineBonus * Board.fullLines(m) + t.tileBonus * (Board.count(m) - t.target)
+    private fun reward(
+        t: LuckyTable,
+        m: Int
+    ) = t.lineBonus * Board.fullLines(m) + t.tileBonus * (Board.count(m) - t.target)
+
+    /** Det billigste af at lægge [c], lægge [h], eller (mål 25, kisten hentet) Flip All. */
+    private fun bestAfter(t: LuckyTable, m: Int, h: Shape, c: Shape): Double {
+        var best = if (t.target == 25 && Board.count(m) >= 20) 0.8 * (25 - Board.count(m)) else Double.MAX_VALUE
+        for ((shape, keep) in listOf(c to h, h to c)) for (p in 0 until 25) {
+            val cov = Board.cover(shape, p / 5, p % 5)
+            if (cov and m.inv() == 0) continue
+            val a = m or cov
+            val dot = if (m and Board.bit(p / 5, p % 5) != 0) t.dotCost else 0f
+            val rest = if (Board.count(a) >= t.target) -reward(t, a) else t.w(a, keep)!!
+            best = minOf(best, 1.0 + dot + rest)
+        }
+        return best
+    }
 
     /** W(m,h) = gennemsnit over næste blok c af det billigste: læg c, læg h, eller (mål 25, kisten hentet) Flip All. */
     private fun bellman(t: LuckyTable, m: Int, h: Shape): Double {
         var sum = 0.0
-        for (c in Shape.entries) {
-            var best = if (t.target == 25 && Board.count(m) >= 20) 0.8 * (25 - Board.count(m)) else Double.MAX_VALUE
-            for ((shape, keep) in listOf(c to h, h to c)) for (p in 0 until 25) {
-                val cov = Board.cover(shape, p / 5, p % 5)
-                if (cov and m.inv() == 0) continue
-                val a = m or cov
-                val dot = if (m and Board.bit(p / 5, p % 5) != 0) t.dotCost else 0f
-                val rest = if (Board.count(a) >= t.target) -reward(t, a) else t.w(a, keep)!!
-                best = minOf(best, 1.0 + dot + rest)
-            }
-            sum += best
-        }
+        for (c in Shape.entries) sum += bestAfter(t, m, h, c)
         return sum / 5
     }
 
@@ -122,7 +128,10 @@ class SolverLogicTest {
                 repeat(wrong) {
                     val sh = Shape.entries[rng.nextInt(5)]
                     val legal = (0 until 25).filter { Board.isValid(mask, sh, it / 5, it % 5) }
-                    if (legal.isNotEmpty() && Board.count(mask) < target) { val p = legal.random(rng); mask = Board.place(mask, sh, p / 5, p % 5) }
+                    if (legal.isNotEmpty() && Board.count(mask) < target) {
+                        val p = legal.random(rng)
+                        mask = Board.place(mask, sh, p / 5, p % 5)
+                    }
                 }
                 if (Board.count(mask) >= target) return@repeat
                 val cur = Shape.entries[rng.nextInt(5)]; val hold = Shape.entries[rng.nextInt(5)]
@@ -132,19 +141,24 @@ class SolverLogicTest {
                     else -> error("unexpected $first")
                 }
                 val seed = rng.nextLong()
-                actual += play(mask, cur, hold, target, t, Random(seed))
-                greedyActual += play(mask, cur, hold, target, null, Random(seed))
+                actual += play(PlayStart(mask, cur, hold), target, t, Random(seed))
+                greedyActual += play(PlayStart(mask, cur, hold), target, null, Random(seed))
                 starts++
             }
             val bias = (actual - predicted) / starts
-            println("T=$target mid-round starts=$starts predicted=${predicted / starts} exact=${actual / starts} greedy=${greedyActual / starts}")
+            println(
+                "T=$target mid-round starts=$starts predicted=${predicted / starts} exact=${actual / starts} " +
+                    "greedy=${greedyActual / starts}"
+            )
             assertTrue("T=$target prediction bias $bias", abs(bias) < 0.2)
             assertTrue(actual < greedyActual)
         }
     }
 
-    private fun play(mask0: Int, cur0: Shape, hold0: Shape, target: Int, t: LuckyTable?, rng: Random): Double {
-        var mask = mask0; var cur = cur0; var hold = hold0; var n = 0.0
+    private data class PlayStart(val mask: Int, val cur: Shape, val hold: Shape)
+
+    private fun play(start: PlayStart, target: Int, t: LuckyTable?, rng: Random): Double {
+        var mask = start.mask; var cur = start.cur; var hold = start.hold; var n = 0.0
         while (true) {
             when (val s = Solver.suggest(mask, cur, hold, target, t)) {
                 Suggestion.Done -> return n
@@ -188,7 +202,9 @@ class SolverLogicTest {
         val rng = Random(7)
         for (target in listOf(20, 25)) for (i in 0 until 300) {
             var mask = 0
-            repeat(rng.nextInt(0, 5)) { mask = Board.place(mask, Shape.entries[rng.nextInt(5)], rng.nextInt(5), rng.nextInt(5)) }
+            repeat(rng.nextInt(0, 5)) {
+                mask = Board.place(mask, Shape.entries[rng.nextInt(5)], rng.nextInt(5), rng.nextInt(5))
+            }
             if (Board.count(mask) >= 20) continue
             val cur = Shape.entries[rng.nextInt(5)]
             for (t in listOf(table(target), null)) {
@@ -210,7 +226,10 @@ class SolverLogicTest {
         for (c in 0..2) mask = mask or Board.bit(3, c)
         assertTrue(Board.isPossible(mask))
         val s = Solver.suggest(mask, Shape.H3, null, 20)
-        assertTrue("$s", s is Suggestion.Place && !s.useHold && Board.count(Board.place(mask, s.shape, s.row, s.col)) >= 20)
+        assertTrue(
+            "$s",
+            s is Suggestion.Place && !s.useHold && Board.count(Board.place(mask, s.shape, s.row, s.col)) >= 20
+        )
         // Kan målet ikke nås nu, er tom Hold stadig først.
         assertTrue(Solver.suggest(0, Shape.H3, null, 20) is Suggestion.PutInHold)
     }
@@ -220,7 +239,8 @@ class SolverLogicTest {
         val full = (1 shl 25) - 1
         for (cell in 0 until 25) for (hold in listOf(null, Shape.O)) {
             val m = full and (1 shl cell).inv()
-            if (Board.isPossible(m)) assertEquals(Suggestion.FlipAll(160), Solver.suggest(m, Shape.PLUS, hold, 25, table(25)))
+            if (Board.isPossible(m))
+                assertEquals(Suggestion.FlipAll(160), Solver.suggest(m, Shape.PLUS, hold, 25, table(25)))
         }
         // To felter ved siden af hinanden og en 3-linje: placeringen (200) slår Flip All (320).
         val two = full and (Board.bit(4, 3) or Board.bit(4, 4)).inv()
@@ -233,7 +253,10 @@ class SolverLogicTest {
         repeat(60) {
             var m = 0
             while (Board.count(m) < 20) {
-                for (t in listOf(20, 25)) assertFalse(Solver.suggest(m, Shape.L, Shape.PLUS, t, table(t)) is Suggestion.FlipAll)
+                for (t in listOf(
+                    20,
+                    25
+                )) assertFalse(Solver.suggest(m, Shape.L, Shape.PLUS, t, table(t)) is Suggestion.FlipAll)
                 var c: Int
                 do c = covers[rng.nextInt(125)] while (c and m.inv() == 0)
                 m = m or c

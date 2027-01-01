@@ -56,9 +56,22 @@ class PetMemoryTest {
     private val partners = IntArray(12) { i -> order.indices.first { it != i && order[it] == order[i] } }
     private val hues = listOf(0xB03A2E, 0x2E86C1, 0x28B463, 0xD4AC0D, 0x7D3C98, 0xE67E22)
 
+    private class BoardStyle(
+        val w: Int = 1080,
+        val h: Int = 2404,
+        val panel: Int = 0x35506B,
+        val dim: Float = 1f,
+        val cy: Float = 0.55f
+    )
+
     /** Tegner en plade: [show] = motiv, "gone" = kortet er væk, ellers bagside. */
-    private fun board(w: Int = 1080, h: Int = 2404, panel: Int = 0x35506B, dim: Float = 1f, order: List<Int> = this.order,
-                      gone: Set<Int> = emptySet(), cy: Float = 0.55f, show: (Int) -> Boolean): Pixels {
+    private fun board(
+        style: BoardStyle = BoardStyle(),
+        order: List<Int> = this.order,
+        gone: Set<Int> = emptySet(),
+        show: (Int) -> Boolean
+    ): Pixels {
+        val w = style.w; val h = style.h; val panel = style.panel; val dim = style.dim; val cy = style.cy
         val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
         val g = img.createGraphics()
         g.color = Color(panel); g.fillRect(0, 0, w, h)
@@ -67,7 +80,10 @@ class PetMemoryTest {
             if (i in gone) continue
             val k = grid.scale
             val l = grid.x(i) - grid.cardW / 2; val t = grid.y(i) - grid.cardH / 2
-            fun rect(c: Int, x: Float, y: Float, ww: Float, hh: Float) { g.color = Color(c); g.fillRect((l + x * k).toInt(), (t + y * k).toInt(), (ww * k).toInt(), (hh * k).toInt()) }
+            fun rect(c: Int, x: Float, y: Float, ww: Float, hh: Float) {
+                g.color = Color(c)
+                g.fillRect((l + x * k).toInt(), (t + y * k).toInt(), (ww * k).toInt(), (hh * k).toInt())
+            }
             rect(0x9A8070, 0f, 0f, 88f, 105f)
             if (show(i)) {
                 val m = order[i]
@@ -117,7 +133,9 @@ class PetMemoryTest {
 
     /** Ingen andre skærme i spillet må ligne kortene. */
     @Category(Slow::class) @Test fun otherScreensAreRejected() {
-        val files = listOf("../../database/sources", "../../test-images").flatMap { File(it).listFiles()?.toList().orEmpty() }
+        val files = listOf("../../database/sources", "../../test-images").flatMap {
+            File(it).listFiles()?.toList().orEmpty()
+        }
             .filter { it.extension == "png" && "pet-memory" !in it.name }
         assumeTrue("skærmbilleder mangler", files.isNotEmpty())
         var seen = 0
@@ -173,7 +191,10 @@ class PetMemoryTest {
         val s = run.see(board(gone = gone) { false })
         assertEquals(gone, s.done); assertEquals(6, s.known)
         val away = gone.toHashSet()
-        for (i in 0 until 12) if (away.add(i)) { away += partners[i]; repeat(3) { run.see(board(gone = away) { false }) } }
+        for (i in 0 until 12) if (away.add(i)) {
+            away += partners[i]
+            repeat(3) { run.see(board(gone = away) { false }) }
+        }
         assertEquals(Phase.DONE, run.see(board(gone = away) { false }).phase)
     }
 
@@ -191,7 +212,7 @@ class PetMemoryTest {
     @Test fun popupHidesButDoesNotForget() {
         val run = Run()
         run.see(board { true }); run.see(board { false })
-        assertEquals(Phase.COVERED, run.see(board(dim = 0.4f) { false }).phase)
+        assertEquals(Phase.COVERED, run.see(board(BoardStyle(dim = 0.4f)) { false }).phase)
         val s = run.see(board { false })
         assertEquals(Phase.PLAY, s.phase); assertEquals(6, s.known)
     }
@@ -212,11 +233,16 @@ class PetMemoryTest {
     private fun rightPairs(s: PetMemory.State, order: List<Int>) = (0 until 12).all { i ->
         s.pair[i] < 0 || (0 until 12).all { j -> s.pair[j] != s.pair[i] || order[i] == order[j] } }
 
+    private fun spoilOn(px: Pixels, grid: PetGrid, card: Int) {
+        for (y in (grid.y(card) - grid.cardH * 0.4f).toInt()..(grid.y(card) + grid.cardH * 0.4f).toInt())
+            for (x in (grid.x(card) - grid.cardW * 0.35f).toInt()..(grid.x(card) +
+                grid.cardW * 0.1f).toInt()) px.argb[y * px.width + x] = -1
+    }
+
     /** En hvid plet over en stor del af kort [i]. */
     private fun spoil(px: Pixels, i: Int): Pixels {
         val g = PetGrid(px.width / 2f, px.height * 0.55f, px.width / 540f)
-        for (y in (g.y(i) - g.cardH * 0.4f).toInt()..(g.y(i) + g.cardH * 0.4f).toInt())
-            for (x in (g.x(i) - g.cardW * 0.35f).toInt()..(g.x(i) + g.cardW * 0.1f).toInt()) px.argb[y * px.width + x] = -1
+        spoilOn(px, g, i)
         return px
     }
 
@@ -234,23 +260,33 @@ class PetMemoryTest {
         assertTrue("forkerte par: ${s.pair}", rightPairs(s, order)); assertEquals(4, s.known)
     }
 
+    private fun checkSpoiltPair(img: BufferedImage, w: Int, a: Int, b: Int, wrong: MutableList<String>): Boolean {
+        val px = pixels(scaled(img, w))
+        val at = PetScanner.find(px)!!.first.grid
+        for (i in setOf(a, b)) spoilOn(px, at, i)
+        val r = PetScanner.find(px)
+        if (r == null) { assertTrue("$w: kun kort $a dækket", a != b); return true }
+        val s = PetMemory().onReading(r.second.cards)
+        if ((0 until 12).any { s.pair[it] >= 0 && s.pair[it] != s.pair[realPartners[it]] }) wrong += "$w:$a/$b"
+        else assertTrue("$w: $a/$b kender ${s.known}", s.known >= if (a == b) 4 else 3)
+        return false
+    }
+
     /** På det rigtige billede: dæk et eller to kort på skift. Der må aldrig komme et forkert par. */
     @Test fun realCountdownWithSpoiltCards() {
         val img = real()
         val clean = PetScanner.find(pixels(scaled(img, 540)))!!.second.cards
-        val dist = (0 until 12).flatMap { i -> (i + 1 until 12).map { j -> (realPartners[i] == j) to clean[i].bestDistance(clean[j]) } }
-        println("bedste fjerdedel: ægte par højst ${dist.filter { it.first }.maxOf { it.second }}, andre mindst ${dist.filter { !it.first }.minOf { it.second }}")
+        val dist = (0 until 12).flatMap { i ->
+            (i + 1 until 12).map { j -> (realPartners[i] == j) to clean[i].bestDistance(clean[j]) }
+        }
+        println(
+            "bedste fjerdedel: ægte par højst ${dist.filter { it.first }.maxOf { it.second }}, andre mindst " +
+                "${dist.filter { !it.first }.minOf { it.second }}"
+        )
         var skipped = 0; val wrong = ArrayList<String>()
-        for (w in listOf(540, 1080)) for (a in 0 until 12) for (b in a until 12) {
-            val px = pixels(scaled(img, w))
-            val at = PetScanner.find(px)!!.first.grid
-            for (i in setOf(a, b)) for (y in (at.y(i) - at.cardH * 0.4f).toInt()..(at.y(i) + at.cardH * 0.4f).toInt())
-                for (x in (at.x(i) - at.cardW * 0.35f).toInt()..(at.x(i) + at.cardW * 0.1f).toInt()) px.argb[y * w + x] = -1
-            val r = PetScanner.find(px)
-            if (r == null) { assertTrue("$w: kun kort $a dækket", a != b); skipped++; continue }
-            val s = PetMemory().onReading(r.second.cards)
-            if ((0 until 12).any { s.pair[it] >= 0 && s.pair[it] != s.pair[realPartners[it]] }) wrong += "$w:$a/$b"
-            else assertTrue("$w: $a/$b kender ${s.known}", s.known >= if (a == b) 4 else 3)
+        val pairs = (0 until 12).flatMap { a -> (a until 12).map { b -> a to b } }
+        for (w in listOf(540, 1080)) for ((a, b) in pairs) {
+            if (checkSpoiltPair(img, w, a, b, wrong)) skipped++
         }
         println("dækkede kort: $skipped af 156 sprunget over, forkerte: $wrong")
         assertEquals(emptyList<String>(), wrong)
@@ -275,7 +311,7 @@ class PetMemoryTest {
     @Test fun movedBoardIsFoundAgain() {
         val run = Run()
         run.see(board { true }); run.see(board { false })
-        val s = List(6) { run.see(board(cy = 0.50f, order = mixed) { true }) }.last()
+        val s = List(6) { run.see(board(BoardStyle(cy = 0.50f), order = mixed) { true }) }.last()
         assertEquals(Phase.LOOK, s.phase); assertTrue(rightPairs(s, mixed))
     }
 
@@ -314,7 +350,10 @@ class PetMemoryTest {
     /** Lærer [pairs] par ved at vende ét kort ad gangen, altså uden en nedtælling. */
     private fun Run.turnOneAtATime(pairs: Int = 6) {
         see(board { false })
-        for (m in 0 until pairs) for (i in (0 until 12).filter { order[it] == m }) { repeat(2) { see(board { it == i }) }; see(board { false }) }
+        for (m in 0 until pairs) for (i in (0 until 12).filter { order[it] == m }) {
+            repeat(2) { see(board { it == i }) }
+            see(board { false })
+        }
     }
 
     /** Spillet vender et par om igen: det var ikke et par og foreslås ikke igen. De andre er urørte. */
@@ -366,7 +405,10 @@ class PetMemoryTest {
         }
     }
 
-    /** Begge kort er vendt: parret tæller med det samme, også når spilleren tager et andet par end det foreslåede. */
+    /**
+     * Begge kort er vendt: parret tæller med det samme, også når spilleren tager et andet par end det
+     * foreslåede.
+     */
     @Test fun pairCountsAtOnceInAnyOrder() {
         val run = Run()
         run.see(board { true }); repeat(2) { run.see(board { false }) }
@@ -386,7 +428,11 @@ class PetMemoryTest {
             repeat(3) { run.see(board { order[it] < pairs }) }
             val all = (0 until 12).toSet()
             assertEquals("$pairs", Phase.WAITING, List(2) { run.see(board(gone = all) { false }) }.last().phase)
-            for (n in listOf(8, 4, 0)) { val s = run.see(board(gone = (0 until n).toSet()) { false }); assertEquals("$pairs/$n", 0, s.known); assertEquals(Phase.WAITING, s.phase) }
+            for (n in listOf(8, 4, 0)) {
+                val s = run.see(board(gone = (0 until n).toSet()) { false })
+                assertEquals("$pairs/$n", 0, s.known)
+                assertEquals(Phase.WAITING, s.phase)
+            }
             assertEquals(6, run.see(board(order = mixed) { true }).known)
         }
     }
@@ -413,7 +459,10 @@ class PetMemoryTest {
         assertEquals(6, List(2) { run.see(board(order = mixed) { true }) }.last().known)
     }
 
-    /** Hurtige tryk efter en pause: begge kort i det samme par ses på én gang. Det er nok, også før andre par er fundet. */
+    /**
+     * Hurtige tryk efter en pause: begge kort i det samme par ses på én gang. Det er nok, også før andre
+     * par er fundet.
+     */
     @Test fun onePairIsEnoughAfterAPause() {
         val run = Run()
         run.see(board { true }); repeat(2) { run.see(board { false }) }
@@ -445,16 +494,23 @@ class PetMemoryTest {
     /** Andre skærme under en runde på det rigtige billede: hjælpen skal væk. */
     @Category(Slow::class) @Test fun otherScreensHideTheMarks() {
         val img = real()
-        val files = listOf("../../database/sources", "../../test-images").flatMap { File(it).listFiles()?.toList().orEmpty() }
+        val files = listOf("../../database/sources", "../../test-images").flatMap {
+            File(it).listFiles()?.toList().orEmpty()
+        }
             .filter { it.extension == "png" && "pet-memory" !in it.name }
         val screens = files.mapNotNull { f ->
-            ImageIO.read(f).takeIf { it.width >= 400 && it.height >= it.width * 1.9 }?.let { f.name to pixels(scaled(it, 540)) } }
+            ImageIO.read(f).takeIf { it.width >= 400 && it.height >= it.width * 1.9 }?.let {
+                f.name to pixels(scaled(it, 540))
+            } }
         assumeTrue("skærmbilleder mangler", screens.isNotEmpty())
         fun play(open: Set<Int>): Pixels {
             val c = scaled(img, 540); val g = c.createGraphics()
             for (i in 0 until 12) if (i !in open) {
                 val x = (270 + (i % 4 - 1.5) * 106).toInt(); val y = (661.5 + (i / 4 - 1) * 125).toInt()
-                g.color = Color(0x3b2f63); g.fillRect(x - 38, y - 46, 76, 93); g.color = Color(0xd9b45a); g.fillOval(x - 20, y - 20, 40, 40)
+                g.color = Color(0x3b2f63)
+                g.fillRect(x - 38, y - 46, 76, 93)
+                g.color = Color(0xd9b45a)
+                g.fillOval(x - 20, y - 20, 40, 40)
             }
             g.dispose(); return pixels(c)
         }
@@ -470,9 +526,14 @@ class PetMemoryTest {
     }
 
     @Test fun worksOnOtherThemesAndScreens() {
-        for (panel in listOf(0xBCAD96, 0x20242C, 0xE8E4F0, 0x35506B)) for ((w, h) in listOf(1080 to 2404, 1440 to 3120, 1080 to 1920))
+        for (panel in listOf(
+            0xBCAD96,
+            0x20242C,
+            0xE8E4F0,
+            0x35506B
+        )) for ((w, h) in listOf(1080 to 2404, 1440 to 3120, 1080 to 1920))
             for (cy in listOf(0.45f, 0.62f)) {
-                val f = PetScanner.find(board(w, h, panel, cy = cy) { true })
+                val f = PetScanner.find(board(BoardStyle(w = w, h = h, panel = panel, cy = cy)) { true })
                 assertNotNull("${Integer.toHexString(panel)} $w×$h $cy", f)
                 assertArrayEquals(partners, PetMemory.allPairs(f!!.second.cards))
                 assertEquals(h * cy, f.first.grid.cy, w * 0.01f)

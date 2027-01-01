@@ -11,7 +11,7 @@ import kotlin.math.min
  * Mål fra billedet: 4×3 kort, 106 px mellem kolonner, 125 px mellem rækker, kort 88×105.
  */
 data class PetGrid(val cx: Float, val cy: Float, val scale: Float) {
-    fun x(i: Int) = cx + (i % COLS - 1.5f) * PITCH_X * scale
+    fun x(i: Int) = cx + (i % COLS - COL_CENTER) * PITCH_X * scale
     fun y(i: Int) = cy + (i / COLS - 1f) * PITCH_Y * scale
     val cardW get() = CARD_W * scale
     val cardH get() = CARD_H * scale
@@ -24,6 +24,7 @@ data class PetGrid(val cx: Float, val cy: Float, val scale: Float) {
         const val PITCH_Y = 125f
         const val CARD_W = 88f
         const val CARD_H = 105f
+        private const val COL_CENTER = 1.5f
     }
 }
 
@@ -39,27 +40,31 @@ class CardLook(private val rgb: IntArray) {
     fun wholeDistance(o: CardLook): Float = distance(o, 1f, CELLS)
 
     /** Som [distance], men kun den fjerdedel, der passer bedst: hører et delvist dækket kort sammen med [o]? */
-    fun bestDistance(o: CardLook): Float = distance(o, 1f, CELLS / 4)
+    fun bestDistance(o: CardLook): Float = distance(o, 1f, KEEP_QUARTER)
 
-    private fun distance(o: CardLook, gain: Float, keep: Int = CELLS * 3 / 4): Float {
-        val d = IntArray(CELLS) { i -> (0 until 3).sumOf { ch -> abs(rgb[i * 3 + ch] - (o.rgb[i * 3 + ch] * gain).toInt()) } }
+    private fun distance(o: CardLook, gain: Float, keep: Int = KEEP_THREE_QUARTERS): Float {
+        val d = IntArray(CELLS) { i ->
+            (0 until CHANNELS).sumOf { ch ->
+                abs(rgb[i * CHANNELS + ch] - (o.rgb[i * CHANNELS + ch] * gain).toInt())
+            }
+        }
         d.sort()
         var sum = 0
         for (i in 0 until keep) sum += d[i]
-        return sum / (3f * keep)
+        return sum / (CHANNELS_F * keep)
     }
 
     fun same(o: CardLook) = distance(o) < SAME
 
     /** Samme motiv, også når skærmen er blevet lysere eller mørkere imens. */
     fun sameMotif(o: CardLook): Boolean =
-        same(o) || distance(o, (rgb.sum().toFloat() / max(1, o.rgb.sum())).coerceIn(0.5f, 2f)) < SAME
+        same(o) || distance(o, (rgb.sum().toFloat() / max(1, o.rgb.sum())).coerceIn(GAIN_MIN, GAIN_MAX)) < SAME
 
     /** Næsten ensfarvet: en tom plads eller en blank flade, ikke et kort. */
     val flat: Boolean by lazy {
-        (0 until 3).all { ch ->
-            val mean = (0 until CELLS).sumOf { rgb[it * 3 + ch] } / CELLS
-            (0 until CELLS).count { abs(rgb[it * 3 + ch] - mean) > 14 } <= CELLS / 8
+        (0 until CHANNELS).all { ch ->
+            val mean = (0 until CELLS).sumOf { rgb[it * CHANNELS + ch] } / CELLS
+            (0 until CELLS).count { abs(rgb[it * CHANNELS + ch] - mean) > FLAT_SPREAD } <= CELLS / FLAT_CELL_DIVISOR
         }
     }
 
@@ -69,8 +74,48 @@ class CardLook(private val rgb: IntArray) {
         const val CELLS = NX * NY
         /** Under dette er to kort det samme billede. */
         const val SAME = 16f
+        const val CHANNELS = 3
+        private const val CHANNELS_F = 3f
+        private const val KEEP_THREE_QUARTERS = CELLS * 3 / 4
+        private const val KEEP_QUARTER = CELLS / 4
+        private const val GAIN_MIN = 0.5f
+        private const val GAIN_MAX = 2f
+        private const val FLAT_SPREAD = 14
+        private const val FLAT_CELL_DIVISOR = 8
     }
 }
+
+private const val EDGE_CAP = 40
+private const val EDGE_THICKNESS = 6f
+private const val EDGE_GAP = 8f
+private const val CORNER_CUT = 0.7f
+private const val EDGE_COUNT = 4
+private const val EDGE_COUNT_F = 4f
+
+/**
+ * Hvor godt kortene passer på [g] (i den lille udgaves pixels): gennemsnitlig kantforskel for de 48 kortkanter,
+ * hver højst [EDGE_CAP], så få meget skarpe kanter ikke kan bære resten. Et kort uden tydelig kant
+ * (spillet har fjernet det) trækker derfor ned, men vælter ikke resultatet.
+ */
+private fun fit(s: SmallImage, g: PetGrid): Float = (0 until PetGrid.CARDS).sumOf {
+    edges(s, g, it)
+} / (EDGE_COUNT_F * PetGrid.CARDS)
+
+/** Summen af de fire kantforskelle for kort [i] (højst 4 × [EDGE_CAP]). */
+private fun edges(s: SmallImage, g: PetGrid, i: Int): Int {
+    val k = g.scale
+    val hw = g.cardW / 2; val hh = g.cardH / 2
+    val th = EDGE_THICKNESS * k; val gap = EDGE_GAP * k  // tykkelse og afstand mellem inde og ude
+    val ix = hw * CORNER_CUT; val iy = hh * CORNER_CUT  // hjørnerne er runde: mål kun midt på kanterne
+    val x = g.x(i); val y = g.y(i)
+    return min(EDGE_CAP, s.diff(x - hw + k, y - iy, x - hw + k + th, y + iy, -gap, 0f)) +
+        min(EDGE_CAP, s.diff(x + hw - k - th, y - iy, x + hw - k, y + iy, gap, 0f)) +
+        min(EDGE_CAP, s.diff(x - ix, y - hh + k, x + ix, y - hh + k + th, 0f, -gap)) +
+        min(EDGE_CAP, s.diff(x - ix, y + hh - k - th, x + ix, y + hh - k, 0f, gap))
+}
+
+/** Fra den lille udgaves pixels til skærmens. */
+private fun up(g: PetGrid, f: Int) = PetGrid(g.cx * f, g.cy * f, g.scale * f)
 
 /**
  * Finder og aflæser kortene. Ren Kotlin uden Android.
@@ -81,28 +126,8 @@ class CardLook(private val rgb: IntArray) {
 object PetScanner {
     class Reading(val grid: PetGrid, val cards: List<CardLook>)
 
-    /**
-     * Hvor godt kortene passer på [g] (i den lille udgaves pixels): gennemsnitlig kantforskel for de 48 kortkanter,
-     * hver højst [EDGE_CAP], så få meget skarpe kanter ikke kan bære resten. Et kort uden tydelig kant
-     * (spillet har fjernet det) trækker derfor ned, men vælter ikke resultatet.
-     */
-    private fun fit(s: SmallImage, g: PetGrid): Float = (0 until PetGrid.CARDS).sumOf { edges(s, g, it) } / (4f * PetGrid.CARDS)
-
-    /** Summen af de fire kantforskelle for kort [i] (højst 4 × [EDGE_CAP]). */
-    private fun edges(s: SmallImage, g: PetGrid, i: Int): Int {
-        val k = g.scale
-        val hw = g.cardW / 2; val hh = g.cardH / 2
-        val th = 6f * k; val gap = 8f * k      // tykkelse af striben, afstand mellem inde og ude
-        val ix = hw * 0.7f; val iy = hh * 0.7f // hjørnerne er runde: mål kun midt på kanterne
-        val x = g.x(i); val y = g.y(i)
-        return min(EDGE_CAP, s.diff(x - hw + k, y - iy, x - hw + k + th, y + iy, -gap, 0f)) +
-            min(EDGE_CAP, s.diff(x + hw - k - th, y - iy, x + hw - k, y + iy, gap, 0f)) +
-            min(EDGE_CAP, s.diff(x - ix, y - hh + k, x + ix, y - hh + k + th, 0f, -gap)) +
-            min(EDGE_CAP, s.diff(x - ix, y + hh - k - th, x + ix, y + hh - k, 0f, gap))
-    }
-
     private fun locate(s: SmallImage): Pair<PetGrid, Float> {
-        val base = min(s.w.toFloat(), s.h * 9f / 16f) / 540f
+        val base = min(s.w.toFloat(), s.h * SCREEN_ASPECT_W / SCREEN_ASPECT_H) / REF_WIDTH
         var best = PetGrid(s.w / 2f, s.h / 2f, base); var bestFit = -1f
         var grids = Grids()
         fun tryGrid(g: PetGrid) {
@@ -112,41 +137,53 @@ object PetScanner {
         }
         fun pick() {
             val i = grids.best(s, Native.PETS, bestFit) { x, y, k -> fit(s, PetGrid(x, y, k)) }
-            if (i >= 0) { best = grids.at.let { PetGrid(it[i * 3], it[i * 3 + 1], it[i * 3 + 2]) }; bestFit = fit(s, best) }
+            if (i >= 0) {
+                best = grids.at.let {
+                    PetGrid(it[i * GRID_STRIDE], it[i * GRID_STRIDE + 1], it[i * GRID_STRIDE + 2])
+                }
+                bestFit = fit(s, best)
+            }
             grids = Grids()
         }
-        var k = if (s.h < s.w * 1.85f) 0.72f else 0.80f
-        while (k <= 1.121f) {
-            var y = s.h * 0.25f
-            while (y < s.h * 0.80f) { tryGrid(PetGrid(s.w / 2f, y, base * k)); y += 1f }
-            k += 0.02f
+        var k = if (s.h < s.w * TALL_SCREEN_RATIO) WIDE_ZOOM else TALL_ZOOM
+        while (k <= MAX_ZOOM) {
+            var y = s.h * GRID_Y_MIN_FRAC
+            while (y < s.h * GRID_Y_MAX_FRAC) {
+                tryGrid(PetGrid(s.w / 2f, y, base * k)); y += GRID_Y_STEP
+            }
+            k += ZOOM_STEP
         }
         pick()
         val c = best
-        for (dk in -2..2) for (dy in -2..2) for (dx in -3..3)
-            tryGrid(PetGrid(c.cx + dx * 0.5f, c.cy + dy * 0.5f, c.scale * (1 + dk * 0.005f)))
+        for (dk in -FINE_Z_RANGE..FINE_Z_RANGE) for (dy in -FINE_Z_RANGE..FINE_Z_RANGE)
+            for (dx in -FINE_XY_RANGE..FINE_XY_RANGE)
+                tryGrid(PetGrid(
+                    c.cx + dx * FINE_STEP, c.cy + dy * FINE_STEP,
+                    c.scale * (1 + dk * FINE_ZOOM_STEP)
+                ))
         pick()
         return best to bestFit
     }
 
     private fun look(s: SmallImage, g: PetGrid, i: Int): CardLook {
         // Kun billedet midt på kortet, ikke rammen (den er ens på alle kort).
-        val cw = 62f * g.scale / CardLook.NX; val ch = 78f * g.scale / CardLook.NY
+        val cw = CARD_INNER_W * g.scale / CardLook.NX; val ch = CARD_INNER_H * g.scale / CardLook.NY
         val l = g.x(i) - cw * CardLook.NX / 2; val t = g.y(i) - ch * CardLook.NY / 2
-        val rgb = IntArray(CardLook.CELLS * 3)
-        for (r in 0 until CardLook.NY) for (c in 0 until CardLook.NX) for (k in 0 until 3)
-            rgb[(r * CardLook.NX + c) * 3 + k] = s.mean(k, l + c * cw, t + r * ch, l + (c + 1) * cw, t + (r + 1) * ch)
+        val rgb = IntArray(CardLook.CELLS * CardLook.CHANNELS)
+        for (r in 0 until CardLook.NY) for (c in 0 until CardLook.NX) for (k in 0 until CardLook.CHANNELS)
+            rgb[(r * CardLook.NX + c) * CardLook.CHANNELS + k] =
+                s.mean(k, l + c * cw, t + r * ch, l + (c + 1) * cw, t + (r + 1) * ch)
         return CardLook(rgb)
     }
 
     /** Kortenes middelfarve lige uden for kortene (mellemrummene), til at opdage en popup, der gør alt mørkere. */
-    private fun panel(s: SmallImage, g: PetGrid): IntArray = IntArray(3) { ch ->
+    private fun panel(s: SmallImage, g: PetGrid): IntArray = IntArray(CardLook.CHANNELS) { ch ->
         var sum = 0
-        for (c in 0 until 3) {
-            val x = g.cx + (c - 1f) * PetGrid.PITCH_X * g.scale; val d = 4f * g.scale
-            sum += s.mean(ch, x - d, g.cy - 150f * g.scale, x + d, g.cy + 150f * g.scale)
+        for (c in 0 until CardLook.CHANNELS) {
+            val x = g.cx + (c - 1f) * PetGrid.PITCH_X * g.scale; val d = PANEL_SAMPLE_HALF * g.scale
+            sum += s.mean(ch, x - d, g.cy - PANEL_SAMPLE_REACH * g.scale, x + d, g.cy + PANEL_SAMPLE_REACH * g.scale)
         }
-        sum / 3
+        sum / CardLook.CHANNELS
     }
 
     /** Et fundet kortfelt, og hvordan det så ud, da det var frit. */
@@ -177,9 +214,10 @@ object PetScanner {
         val cards = List(PetGrid.CARDS) { look(s, g, it) }
         if (f < MIN_FIT && !partlyCleared(s, g, cards)) return null
         // Kanterne alene kunne være en anden menu med felter: kortene skal også være par eller bagsider.
-        if (PetMemory.clearPairs(cards).count { it >= 0 } < PetMemory.OPEN_PAIRS * 2 &&
-            PetMemory.commonBack(cards) == null && PetMemory.flatBack(cards) == null) return null
-        return Found(up(g, s.factor), f, panel(s, g), s.factor) to Reading(up(g, s.factor), cards)
+        val known = PetMemory.clearPairs(cards).count { it >= 0 } >= PetMemory.OPEN_PAIRS * 2 ||
+            PetMemory.commonBack(cards) != null || PetMemory.flatBack(cards) != null
+        return if (!known) null
+        else Found(up(g, s.factor), f, panel(s, g), s.factor) to Reading(up(g, s.factor), cards)
     }
 
     /**
@@ -187,8 +225,9 @@ object PetScanner {
      * Øverste og nederste række skal have kort, ellers kan pladen ikke skelnes fra den samme plade én række forskudt.
      */
     private fun partlyCleared(s: SmallImage, g: PetGrid, cards: List<CardLook>): Boolean {
-        val there = cards.indices.filter { edges(s, g, it) >= 4 * MIN_FIT }
-        return there.size >= 6 && there.any { it < PetGrid.COLS } && there.any { it >= PetGrid.CARDS - PetGrid.COLS } &&
+        val there = cards.indices.filter { edges(s, g, it) >= EDGE_COUNT * MIN_FIT }
+        return there.size >= MIN_CARDS_PRESENT && there.any { it < PetGrid.COLS } &&
+            there.any { it >= PetGrid.CARDS - PetGrid.COLS } &&
             cards.indices.all { it in there || cards[it].flat }
     }
 
@@ -198,16 +237,34 @@ object PetScanner {
         if (s.factor != at.factor) return null
         val g = PetGrid(at.grid.cx / s.factor, at.grid.cy / s.factor, at.grid.scale / s.factor)
         val p = panel(s, g)
-        if ((0 until 3).any { abs(p[it] - at.panel[it]) > PANEL_TOLERANCE }) return null
-        return Reading(at.grid, List(PetGrid.CARDS) { look(s, g, it) })
+        return if ((0 until CardLook.CHANNELS).any { abs(p[it] - at.panel[it]) > PANEL_TOLERANCE }) null
+        else Reading(at.grid, List(PetGrid.CARDS) { look(s, g, it) })
     }
 
     /** Til tests: hvor godt det bedste sted passer, uanset om det godtages. */
     fun bestFit(px: Pixels): Float = locate(px.small()).second
 
-    private fun up(g: PetGrid, f: Int) = PetGrid(g.cx * f, g.cy * f, g.scale * f)
-
-    private const val EDGE_CAP = 40
+    private const val SCREEN_ASPECT_W = 9f
+    private const val SCREEN_ASPECT_H = 16f
+    private const val REF_WIDTH = 540f
+    private const val GRID_STRIDE = 3
+    private const val TALL_SCREEN_RATIO = 1.85f
+    private const val WIDE_ZOOM = 0.72f
+    private const val TALL_ZOOM = 0.80f
+    private const val MAX_ZOOM = 1.121f
+    private const val GRID_Y_MIN_FRAC = 0.25f
+    private const val GRID_Y_MAX_FRAC = 0.80f
+    private const val GRID_Y_STEP = 1f
+    private const val ZOOM_STEP = 0.02f
+    private const val FINE_Z_RANGE = 2
+    private const val FINE_XY_RANGE = 3
+    private const val FINE_STEP = 0.5f
+    private const val FINE_ZOOM_STEP = 0.005f
+    private const val CARD_INNER_W = 62f
+    private const val CARD_INNER_H = 78f
+    private const val PANEL_SAMPLE_HALF = 4f
+    private const val PANEL_SAMPLE_REACH = 150f
+    private const val MIN_CARDS_PRESENT = 6
     /** Det rigtige kortfelt giver 39,5; spillets øvrige skærme højst 24. */
     private const val MIN_FIT = 30f
     /** Så godt skal et gemt sted passe. Det rigtige giver 39,5; samme kort 6 px forskudt 36,7 og 20-30 px højst 34. */

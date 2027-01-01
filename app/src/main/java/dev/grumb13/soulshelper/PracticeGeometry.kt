@@ -27,15 +27,16 @@ data class PracticeFit(val scale: Float, val xOff: Float, val yOff: Float) {
 object PracticeGeometry {
     const val REF_WIDTH = 540f
 
-    val LUCKY = PracticeFrame(540f, 548f, 1012f)
-    val PETS = PracticeFrame(540f, 0f, 445f)
-    val BINGO = PracticeFrame(540f, 0f, 490f)
-    val MIMIC = PracticeFrame(540f, 0f, 480f)
-    val HERO = PracticeFrame(360f, 290f, 665f)
-    val SWEET = PracticeFrame(540f, 0f, 580f)
+    val LUCKY = PracticeFrame(refWidth = 540f, refTop = 548f, refBottom = 1012f)
+    val PETS = PracticeFrame(refWidth = 540f, refTop = 0f, refBottom = 445f)
+    val BINGO = PracticeFrame(refWidth = 540f, refTop = 0f, refBottom = 490f)
+    val MIMIC = PracticeFrame(refWidth = 540f, refTop = 0f, refBottom = 480f)
+    val HERO = PracticeFrame(refWidth = 360f, refTop = 290f, refBottom = 665f)
+    val SWEET = PracticeFrame(refWidth = 540f, refTop = 0f, refBottom = 580f)
     val BOARDS = listOf(LUCKY, PETS, BINGO, MIMIC, HERO, SWEET)
 
     /** Målt flade: [width]×[height] minus system- og kontrolinsets. Bliver aldrig vendt eller negativ. */
+    @Suppress("LongParameterList") // testkaldene sender bredde, højde og de fire indsatser samlet
     fun area(width: Int, height: Int, left: Int = 0, top: Int = 0, right: Int = 0, bottom: Int = 0): PracticeArea {
         val w = max(0, width).toFloat()
         val h = max(0, height).toFloat()
