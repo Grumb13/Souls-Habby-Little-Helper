@@ -28,6 +28,7 @@ import dev.grumb13.soulshelper.Speed
 import dev.grumb13.soulshelper.TestBenchActivity
 import dev.grumb13.soulshelper.ToolId
 import dev.grumb13.soulshelper.game.FrameCopy
+import dev.grumb13.soulshelper.game.HeroIdle
 import dev.grumb13.soulshelper.game.HeroTable
 import dev.grumb13.soulshelper.game.HeroTracker
 import dev.grumb13.soulshelper.game.Pixels
@@ -230,6 +231,7 @@ class HeroCapture : Service() {
         private val frames = FrameCopy()
         private var last = tracker.state
         private var ended = false
+        val idle = HeroIdle(SystemClock.uptimeMillis())
 
         /** Tråden kan være midt i et billede, når optagelsen lukkes; det må ikke blive svaret i den næste. */
         fun end() = synchronized(this) { ended = true }
@@ -283,6 +285,7 @@ class HeroCapture : Service() {
 
         private fun report(st: HeroTracker.State) {
             val l = last
+            idle.see(st, SystemClock.uptimeMillis())   // før filteret: bytter vises ikke, men de er fremdrift
             // Kun øvelsen viser de enkelte registrerede bytter.
             val samePhase = st.phase == l.phase
             val quietShuffle = st.phase == HeroTracker.Phase.SHUFFLE && !TestBenchActivity.visible
@@ -323,6 +326,9 @@ class HeroCapture : Service() {
             listener = l
             latest?.let { l(it.state, it.table, it.rate, it.maxGap, it.pair) }
         }
+
+        /** Hvornår der sidst skete noget i runden ([SystemClock.uptimeMillis]); 0 uden optagelse (kun main-tråden). */
+        val progressAt: Long get() = current?.loop?.idle?.at ?: 0L
 
         /** Slukker optagelsen (kun main-tråden). */
         fun stop() { listener = null; latest = null; running = false; current?.stopSelf(); current = null }

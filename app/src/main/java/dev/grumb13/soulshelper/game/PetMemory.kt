@@ -74,9 +74,28 @@ class PetMemory {
     /** Værktøjet var væk (spillet minimeret, skærmen låst). Foreslå intet, før et åbent kort passer til det huskede. */
     fun resumed() { check = faces.any { it != null }; prev = null; misfits = 0 }
 
+    private var seenAt = 0L                     // hvornår kortene sidst blev set i netop denne runde
+    private var doubted = false
+
+    /** Skærmen har været låst, eller billederne svigtede: efterprøv runden, næste gang kortene ses. */
+    fun doubt() { doubted = true }
+
+    /**
+     * Kortene ses nu. [now] skal komme fra et ur, der også tæller dvale. Sandt: de var ude af syne så længe, at en ny
+     * runde kan være begyndt, og det huskede bliver efterprøvet.
+     */
+    fun seen(now: Long): Boolean {
+        val away = doubted || seenAt > 0 && now - seenAt > AWAY_MS
+        seenAt = now; doubted = false
+        if (away) resumed()
+        return away
+    }
+
     fun onReading(cards: List<CardLook>?): State = flow.reading(cards)
 
     companion object {
+        /** Fra en rundes slutning til næste nedtælling går der mindst 8 s i spillet. */
+        private const val AWAY_MS = 4000L
         /** Et motiv findes to gange. Fire ens giver plads til, at to dyr ligner hinanden. */
         private const val BACK_MIN = 4
         /** Så mange ens kort skal der til for at afløse en kendt bagside. */

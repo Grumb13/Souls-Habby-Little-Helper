@@ -159,7 +159,7 @@ private fun MainActivity.shapes() {
                 background = Ui.rounded(context, Ui.CARD, SHAPE_CARD_RADIUS, CARD_STROKE_COLOR)
                 setPadding(dp(SHAPE_CARD_PAD_DP), dp(SHAPE_CARD_PAD_DP), dp(SHAPE_CARD_PAD_DP),
                         dp(SHAPE_CARD_PAD_DP))
-                addView(Ui.ShapeView(context, all[k]))
+                addView(ShapeView(context, all[k]))
                 addView(Ui.text(context, name, BODY_TEXT_SIZE, Ui.ON, Ui.BOLD).apply { setPadding(0,
                         dp(SHAPE_NAME_TOP_PAD_DP), 0, 0) })
                 addView(Ui.text(context, how, CAPTION_TEXT_SIZE, Ui.MUTED).apply { setPadding(0,

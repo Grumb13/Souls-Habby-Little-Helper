@@ -5,6 +5,7 @@ import dev.grumb13.soulshelper.PracticePanel
 import dev.grumb13.soulshelper.ToolId
 import dev.grumb13.soulshelper.game.PetMemory
 import dev.grumb13.soulshelper.game.PetScanner
+import dev.grumb13.soulshelper.game.Where
 
 // Pet Memory: mærker og kort.
 
@@ -27,7 +28,8 @@ private fun HelperService.petAdvice(st: PetMemory.State, at: PetScanner.Found, o
     val label = "Pet Memory · ${st.done.size / 2}/6"
     when {
         st.phase == PetMemory.Phase.DONE ->
-            showHint("ok", label, "All pairs found", "Start the next round when you're ready")
+            showHint("ok", label, "All pairs found", "Start the next round when you're ready",
+                spoken = "All pairs found")
         st.phase == PetMemory.Phase.LOOK && st.known < PET_PAIR_COUNT ->
             showHint("ok", label, "${st.known} of 6 pairs remembered", "The rest are learned as you turn them")
         st.phase == PetMemory.Phase.LOOK ->
@@ -35,8 +37,10 @@ private fun HelperService.petAdvice(st: PetMemory.State, at: PetScanner.Found, o
         st.phase == PetMemory.Phase.WAITING -> showHint("spin", label, "Waiting for the cards", null)
         st.checking -> showHint("spin", "Pet Memory", "Turn two cards", "The marks return when they fit this round")
         // Mærkerne siger resten, og mange spiller hurtigere, end en besked kan læses.
-        st.next >= 0 -> showHint("ok", "Pet Memory", "${st.done.size / 2} of 6 pairs found", null)
-        else -> showHint("spin", label, "Turn a new card", "Every card you turn is remembered")
+        st.next >= 0 -> showHint("ok", "Pet Memory", "${st.done.size / 2} of 6 pairs found", null,
+            spoken = Where.pets(st))
+        else -> showHint("spin", label, "Turn a new card", "Every card you turn is remembered",
+            spoken = "Turn a new card")
     }
     PracticePanel.forTool(ToolId.PETS)?.pets(st)
 }

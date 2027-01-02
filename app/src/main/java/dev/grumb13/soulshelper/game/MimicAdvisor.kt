@@ -81,7 +81,7 @@ internal class MimicAdvisor(private val cancelled: () -> Boolean) {
      * Den største indhegning i [pens] (størst først), der kan nås, når mimic'en hopper, som den plejer. Blandt lige
      * store
      * vælges en, der holder uanset hvad. Få plader kan kun vindes ved at skifte plan undervejs: dem finder
-     * [Mimic.Search].
+     * [MimicSearch].
      */
     private fun usual(
         open: Long,
@@ -102,8 +102,8 @@ internal class MimicAdvisor(private val cancelled: () -> Boolean) {
 
     /** Sidste udvej: søg efter en hel plan, hvor mimic'en hopper, som den plejer. */
     private fun searchPlan(open: Long, at: Int, bombs: Int): Mimic.Advice? =
-        Mimic.Search(cancelled).plan(open, at, bombs)
-            ?: if (cancelled()) null else Mimic.Search(cancelled, true).plan(open, at, bombs)
+        MimicSearch(cancelled).plan(open, at, bombs)
+            ?: if (cancelled()) null else MimicSearch(cancelled, true).plan(open, at, bombs)
 
     /** Alle indhegninger med samme areal, til der findes en sikker eller en plan, der holder ved vanlige hop. */
     private fun usualAtArea(
@@ -184,7 +184,7 @@ internal class MimicGuess(private val cancelled: () -> Boolean) {
             stopped = true
             return null
         }
-        val o = Mimic.Odds(open, cancelled); val v = o.of(p.walls, at)
+        val o = MimicOdds(open, cancelled); val v = o.of(p.walls, at)
         val afterOdds = cancelled()
         val raised = if (afterOdds) {
             null

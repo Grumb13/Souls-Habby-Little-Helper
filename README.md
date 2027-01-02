@@ -92,7 +92,7 @@ To update, install the new version on top of the old one. Your settings are kept
 
 ## Build & Test
 
-Built with **plain Android SDK (no AndroidX)**, Kotlin, Rust and Gradle. Use JDK 21, SDK 37 and Android NDK 28.2.13676358. With stable Rust installed, run `rustup target add aarch64-linux-android armv7-linux-androideabi`. To run it in an x86_64 emulator, also add `x86_64-linux-android` and build with `-Pemulator`. Alternatively, add `-PnoRust` to Gradle for a Kotlin-only build without Rust or the NDK.
+Built with **plain Android SDK (no AndroidX)**, Kotlin, Rust and Gradle. Use JDK 21, SDK 37 and Android NDK 28.2.13676358. The Rust version is pinned in `native/rust-version`; install it with `rustup toolchain install $(cat native/rust-version) --target aarch64-linux-android,armv7-linux-androideabi`. To run it in an x86_64 emulator, also add the target `x86_64-linux-android` and build with `-Pemulator`. Alternatively, add `-PnoRust` to Gradle for a Kotlin-only build without Rust or the NDK.
 
 ```sh
 ./gradlew assembleDebug testDebugUnitTest

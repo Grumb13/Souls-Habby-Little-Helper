@@ -1,7 +1,7 @@
 //! Lucky Puzzle: aflæsning (Detector.kt), værditabellen og slutspillet (LuckyTable.kt). Reglerne er forklaret dér, og
 //! hvert tal skal være præcis det samme her (NativeTest sammenligner dem).
 
-use super::split;
+use super::image::split;
 
 pub struct Picture<'a> { pub px: &'a [i32], pub w: i32, pub h: i32 }
 

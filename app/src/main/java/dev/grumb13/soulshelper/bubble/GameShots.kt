@@ -33,16 +33,15 @@ internal fun HelperService.capture(
     s: Int,
     onFail: (Int) -> Unit,
     over: Rect? = null,
-    done: (Pixels, Int, Int) -> Unit
-) = picture(ShotRequest(s, onFail, over, { shot, r -> direct(s, shot, r, done) }) { bmp, x, y ->
-    val t = tool
+    done: (ShotRun, Pixels, Int, Int) -> Unit
+) = picture(ShotRequest(s, onFail, over, { run, shot, r -> direct(run, shot, r, done) }) { run, bmp, x, y ->
     val px = try {
         val arr = room.argb(bmp.width * bmp.height)
         bmp.getPixels(arr, 0, bmp.width, 0, 0, bmp.width, bmp.height)
         Pixels(bmp.width, bmp.height, arr, room)
     } finally { bmp.recycle() }
-    Speed.add(t, Speed.Part.COPY, System.nanoTime() - copyFrom)
-    if (s == session) done(px, x, y)
+    Speed.add(run.tool, Speed.Part.COPY, System.nanoTime() - copyFrom)
+    if (run.current) done(run, px, x, y)
 })
 
 /**
@@ -50,20 +49,20 @@ internal fun HelperService.capture(
  * skaleret, eller telefonen ikke lader os læse billedet direkte.
  */
 private fun HelperService.direct(
-    s: Int,
+    run: ShotRun,
     shot: ScreenshotResult,
     r: Rect,
-    done: (Pixels, Int, Int) -> Unit
+    done: (ShotRun, Pixels, Int, Int) -> Unit
 ): Boolean {
     val hw = shot.hardwareBuffer; val w = hw.width; val h = hw.height
     if (!Native.on || !shot.colorSpace.isSrgb || isScaled(r, w, h)) return false
     val arr = room.argb(w * h)
     val read = Native.picture(hw, w, h, arr)
     if (read) {
-        Speed.add(tool, Speed.Part.COPY, System.nanoTime() - copyFrom)
+        Speed.add(run.tool, Speed.Part.COPY, System.nanoTime() - copyFrom)
         if (Log.isLoggable(HelperService.TAG, Log.DEBUG)) checkDirect(shot, arr)
         hw.close()                        // 10-18 MB, som aflæsningen ikke bruger
-        if (s == session) done(Pixels(w, h, arr, room), r.left, r.top)
+        if (run.current) done(run, Pixels(w, h, arr, room), r.left, r.top)
     }
     return read
 }

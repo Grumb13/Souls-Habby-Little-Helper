@@ -60,23 +60,18 @@ private fun HelperService.bingoShoot(s: Int, tr: BingoTracker) {
     val search = at == null || calibration.pending || bingoCovered % SEARCH_EVERY_COVERED == 2
     val look = BingoLook(s, tr, at, search)
     val known = if (at == null) saved else null
-    capture(s, over = bingoArea(if (search) null else at), onFail = {
-        if (s == session && bingo === tr) bingoShotFailed(s, at == null)
-    }) { px, ox, oy ->
+    capture(s, over = bingoArea(if (search) null else at), onFail = { code ->
+        if (s == session && bingo === tr) bingoShotFailed(s, at == null, code)
+    }) { run, px, ox, oy ->
         val place = ShotPlace(px.width, px.height, ox, oy)
         val frame = bingoFrame(px, look, known)
-        main.post { if (s == session && bingo === tr) bingoSeen(look, frame, place) }
+        run.postCurrent { if (s == session && bingo === tr) bingoSeen(look, frame, place) }
     }
 }
 
-private fun HelperService.bingoShotFailed(s: Int, searching: Boolean) {
-    if (++failures >= MAX_CAPTURE_FAILURES) {
-        bingoShown = null
-        marks?.clear()
-        showHint("err", "Magic Bingo", "Screenshot failed", "Android refused the picture. Retrying")
-    }
-    if (searching && SystemClock.uptimeMillis() >= bingoGiveUpAt) bingoGiveUp()
-    else bingoNext(s, if (failures >= MAX_CAPTURE_FAILURES) PET_SLOW_MS else PET_MS)
+private fun HelperService.bingoShotFailed(s: Int, searching: Boolean, code: Int) {
+    val wait = shotFailed(ToolId.BINGO, code) ?: return
+    if (searching && SystemClock.uptimeMillis() >= bingoGiveUpAt) bingoGiveUp() else bingoNext(s, wait)
 }
 
 private fun HelperService.bingoSeen(look: BingoLook, frame: BingoFrame, place: ShotPlace) {
@@ -102,6 +97,11 @@ private fun HelperService.bingoRead(look: BingoLook, open: Int?, g: BingoGrid, p
     val tr = look.tr
     val st = tr.onReading(open)
     bingoCovered = if (st.phase == BingoTracker.Phase.COVERED) bingoCovered + 1 else 0
+    // En popup skjuler kun stillingen. Ved bevægelse eller rundeskift er rådet forældet.
+    if (st.phase != BingoTracker.Phase.PLAY && st.phase != BingoTracker.Phase.COVERED && bingoAsked != -1) {
+        bingoRuns.cancel()
+        bingoAsked = -1; bingoAdvice = null; bingoFailed = false
+    }
     if (st.phase == BingoTracker.Phase.PLAY && st.open != bingoAsked) {
         bingoAdvise(look.s, tr, st.open, place)
     }

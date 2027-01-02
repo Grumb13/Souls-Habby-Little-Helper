@@ -62,7 +62,7 @@ jobs:
 
       - name: Set up Rust and Android NDK
         run: |
-          rustup toolchain install stable --profile minimal --target aarch64-linux-android,armv7-linux-androideabi
+          rustup toolchain install "$(cat native/rust-version)" --profile minimal --target aarch64-linux-android,armv7-linux-androideabi
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 

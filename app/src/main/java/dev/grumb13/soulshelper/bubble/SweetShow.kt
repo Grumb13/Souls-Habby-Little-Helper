@@ -10,6 +10,7 @@ import dev.grumb13.soulshelper.game.Board
 import dev.grumb13.soulshelper.game.SweetGift
 import dev.grumb13.soulshelper.game.SweetGiftGrid
 import dev.grumb13.soulshelper.game.SweetHeroes
+import dev.grumb13.soulshelper.game.Where
 
 // Sweet Gift: beregning, råd og visning.
 
@@ -22,8 +23,19 @@ internal fun HelperService.sweetPick(h: SweetHeroes, i: Int?, again: () -> Unit)
     again()
 }
 
-internal fun HelperService.sweetPicture(h: SweetHeroes, i: Int) =
-    Bitmap.createBitmap(h.pics[i], h.size, h.size, Bitmap.Config.ARGB_8888)
+/** Kun den aktuelle rundes billeder. Kortet kan stadig vise dem efter et rundeskift. */
+internal class SweetPictures(val owner: SweetHeroes) {
+    private val cache = arrayOfNulls<Bitmap>(owner.pics.size)
+
+    fun picture(i: Int): Bitmap = cache[i] ?: Bitmap.createBitmap(
+        owner.pics[i], owner.size, owner.size, Bitmap.Config.ARGB_8888
+    ).also { cache[i] = it }
+}
+
+private fun HelperService.sweetPicture(h: SweetHeroes, i: Int): Bitmap {
+    val set = sweetPictures?.takeIf { it.owner === h } ?: SweetPictures(h).also { sweetPictures = it }
+    return set.picture(i)
+}
 
 /**
  * [now] er brættet på skærmen; under redigering kan det have et bytte, der ikke er gemt endnu. [at] er præmiernes
@@ -54,9 +66,10 @@ internal fun HelperService.showSweet(
     else marks?.clear()
     when {
         preview == SweetGift.Preview.MATCH ->
-            showHint("ok", label, "Tap Complete", "The rewards are in the right place")
+            showHint("ok", label, "Tap Complete", "The rewards are in the right place", spoken = "Tap Complete")
         preview != SweetGift.Preview.UNCHANGED ->
-            showHint("err", label, "Not the marked swap", "Tap Cancel to undo it, or Complete to keep it")
+            showHint("err", label, "Not the marked swap", "Tap Cancel to undo it, or Complete to keep it",
+                spoken = "Not the suggested swap. Tap Cancel to undo it")
         base.bar == SweetGift.BarState.LOCKED ->
             showHint("ok", label, "No swaps left", "Open the boxes in the game")
         else -> sweetAdvice(label, pl, heroes, editing) { showSweet(now, at, false, g, place) }
@@ -87,15 +100,19 @@ internal fun HelperService.sweetAdvice(
             label,
             "Which one do you want most?",
             "Tap it, or Any for the most gold tiles",
-            choose = choices
+            choose = choices,
+            spoken = "Choose the reward you want most"
         )
         return
     }
     val change = if (selectable != null) "Change" else null
     val picture = heroes?.takeIf { it.pick >= 0 }?.let { sweetPicture(it, it.pick) }
-    fun say(title: String, sub: String) = showHint("ok", label, title, sub, action = change, picture = picture) {
-        heroes?.let { sweetPick(it, null, again) }
-    }
+    val spoken = swap?.let { "Swap ${Where.swap(it)}" }
+        ?: if (editing) "No better swap. Tap Cancel" else "Ready to draw"
+    fun say(title: String, sub: String) =
+        showHint("ok", label, title, sub, action = change, picture = picture, spoken = spoken) {
+            heroes?.let { sweetPick(it, null, again) }
+        }
     when {
         swap != null && editing -> say("Swap the two marked tiles", "Pick both, then tap Complete")
         swap != null ->
@@ -154,7 +171,7 @@ internal fun HelperService.sweetGoalChanged() {
     sweetBase?.let {
         sweetSolve(it)
         sweetShown = null
-        sweetLast = null
+        sweet?.confirm(null)
         if (sweetAt != null && !busy) sweetNext(session, PET_MS)
     }
 }

@@ -75,8 +75,8 @@ internal fun HelperService.takePicture(onFail: () -> Unit, done: (Bitmap, () -> 
     picture(ShotRequest(s, {
         if (tool == null) letSleep()
         onFail()
-    }) { b, _, _ ->
-        main.post { if (s == session && tool == null) letSleep() }
-        done(b) { s == session && generation == sessions.generation }
+    }) { run, b, _, _ ->
+        run.postCurrent { if (tool == null) letSleep() }
+        done(b) { run.current && generation == sessions.generation }
     })
 }

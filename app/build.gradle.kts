@@ -23,7 +23,12 @@ val rustHostLib = File(rustHost, "libsouls_pixels.so")
 val buildRust = if (rustEnabled) tasks.register<Exec>("buildRust") {
     commandLine("bash", rootProject.file("native/build.sh").path, rustAndroid.path, rustHost.path, *abis.keys.toTypedArray())
     // Følg hele native-mappen, så nye eller ændrede kilder altid bygger igen.
-    inputs.files(fileTree(rootProject.file("native")) { include("**/*.rs", "build.sh") })
+    inputs.files(fileTree(rootProject.file("native")) { include("**/*.rs", "build.sh", "rust-version") })
+    // Flagene står i build.sh, og versionen i rust-version. Resten, der kan ændre resultatet, er disse valg.
+    inputs.property("abis", abis.keys.toList())
+    listOf("RUSTC", "RUSTUP_HOME", "SOULS_TOOLS", "ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "SOULS_ANDROID_API").forEach {
+        inputs.property(it, providers.environmentVariable(it).orElse(""))
+    }
     outputs.dirs(rustAndroid, rustHost)
 } else null
 val rustTask = buildRust
@@ -46,8 +51,8 @@ android {
         applicationId = "dev.grumb13.soulshelper"
         minSdk = 30   // takeScreenshot, WindowMetrics og WindowInsets.Type kræver Android 11
         targetSdk = 37
-        versionCode = 31
-        versionName = "0.9.3"
+        versionCode = 32
+        versionName = "0.9.4"
     }
 
     // Debug: fast lokal nøgle (ikke i git), så debug-builds kan installeres oven på hinanden.

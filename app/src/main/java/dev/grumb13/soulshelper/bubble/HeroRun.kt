@@ -62,7 +62,7 @@ private fun HelperService.followHero() {
         bubbleLp.y = (screenH * HERO_DODGE_Y_FRACTION).toInt()
         runCatching { wm.updateViewLayout(b, bubbleLp) }
     }
-    heroSeenAt = SystemClock.uptimeMillis()
+    heroFrom = SystemClock.uptimeMillis()
     placeHint()
     setMode(BubbleView.Mode.ACTIVE)
     showHint("spin", "Find a Hero", "Waiting for the round", "Start the round in the game")
@@ -112,7 +112,8 @@ internal fun HelperService.resumeHero() {
     markHero(a.state, a.table)
     showHint(if (a.state.sure) "ok"
         else "err", "Find a Hero", if (a.state.sure) "Pick the marked card" else "Not sure · this is a guess",
-        "Found before screen recording stopped", action = "Start again") { startTool(ToolId.HERO) }
+        "Found before screen recording stopped", action = "Start again",
+        spoken = heroSpoken(a.state, a.table)) { startTool(ToolId.HERO) }
 }
 
 /** Android stopper også optagelsen, når telefonen låses. Er svaret fundet, må det ikke forsvinde af den grund. */

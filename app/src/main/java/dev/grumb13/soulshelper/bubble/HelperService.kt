@@ -72,7 +72,6 @@ internal const val CALIBRATION_MS = 1_100L
 /** Vinduet skiftede eller kunne ikke læses lige før skærmbilledet. */
 internal const val ERROR_WINDOW_CHANGED = -5
 internal const val SHEET_WIDTH_DP = 460
-internal const val MAX_CAPTURE_FAILURES = 3
 internal const val NEXT_SHOT_MIN_DELAY_MS = 20L
 internal const val AREA_TOP_FRACTION = 0.2f
 internal const val AREA_BOTTOM_FRACTION = 0.85f
@@ -140,7 +139,6 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     internal var petAt: PetScanner.Found? = null
     internal var petCovered = 0            // aflæsninger i træk, hvor kortene ikke kunne ses
     internal var petTouchAt = 0L           // seneste tryk i spillet
-    internal var petSeenAt = 0L            // hvornår kortene sidst blev set; overlever en pause
     internal var petGiveUpAt = 0L
     internal var petShown: Any? = null     // det, der vises nu, så intet tegnes om uden grund
     internal var bingo: BingoTracker? = null   // Magic Bingo: pladen i denne kørsel (kun main)
@@ -151,7 +149,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     internal var bingoTouchAt = 0L
     internal var bingoGiveUpAt = 0L
     internal var bingoShown: Any? = null
-    @Volatile internal var bingoRun = 0              // stiger for hver beregning, så den forrige stopper
+    internal val bingoRuns = AdviceGuard()
     @Volatile internal var bingoAsked = -1           // pladen, der sidst er regnet på
     internal var bingoAdvice: Bingo.Advice? = null
     internal var bingoFailed = false       // for lidt hukommelse til netop denne plade: prøves ikke igen
@@ -162,13 +160,12 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     internal var mimicGiveUpAt = 0L
     internal var mimicShown: Any? = null
     @Volatile internal var mimicAsked: MimicTracker.State? = null   // stillingen, der sidst er regnet på
+    internal val mimicRuns = AdviceGuard()
     internal var mimicAdvice: Mimic.Advice? = null
     internal var mimicFailed = false
     internal var sweet: SweetGiftTracker? = null   // Sweet Gift: runden i denne kørsel (kun main)
     internal var sweetAt: SweetGiftScanner.Found? = null
-    internal var sweetLast: SweetGift.Board? = null    // seneste billede; et nyt bræt skal ses to gange i træk
-    internal var sweetLastAt: List<Int>? = null        // hvor præmierne lå i seneste billede
-    internal var sweetRuns = 0
+    internal var sweetPictures: SweetPictures? = null
     internal var sweetSettling = false
     internal var sweetBase: SweetGift.Board? = null    // brættet, planen gælder for (uden ugemte bytter)
     internal var sweetLeft = 0
@@ -300,7 +297,7 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     /** Android mangler hukommelse: slip det, der hurtigt kan hentes igen. */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (tool != ToolId.LUCKY) tableCache = null
+        if (tool != ToolId.LUCKY) lucky.clear()
         if (tool == null) runOnWorker { room.clear() }
         gameCollage.trim(); practiceCollage.trim()
     }
@@ -308,10 +305,9 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
     internal var waitFrom = 0L             // første tryk, der ikke er fulgt af en brugt aflæsning; 0: intet venter
 
     internal var heroBubbleY = -1          // boblens plads, før den blev flyttet væk fra kortene
-    internal var heroSeenAt = 0L           // seneste nyt fra optagelsen
+    internal var heroFrom = 0L             // hvornår Find a Hero begyndte at følge optagelsen
 
-    internal var tableFailed = -1          // kørslen, hvor tabellen ikke kunne indlæses (kun worker-tråden)
-    @Volatile internal var tableCache: dev.grumb13.soulshelper.game.LuckyTable? = null
+    internal val lucky = LuckyCache<dev.grumb13.soulshelper.game.LuckyTable>()   // ca. 10 MB, når den er fyldt
 
     internal val room = PictureRoom()      // kun worker-tråden
 
@@ -383,13 +379,11 @@ class HelperService : AccessibilityService(), SharedPreferences.OnSharedPreferen
 
         /** Appen beder om at starte et værktøj; det sker, når spillet er i front. */
         fun requestStart(t: ToolId, target: SessionController.Surface) {
-            val s = instance
-            if (s != null) {
-                val here = s.sessions.surface
-                val ready = if (target == SessionController.Surface.UNKNOWN) s.sessions.allowed(s.prefs.onlySouls)
-                    else here == target && s.sessions.allowed(s.prefs.onlySouls)
-                if (ready) s.startLater(t, REQUEST_START_DELAY_MS, target) else PendingStart.set(t, target)
-            } else PendingStart.set(t, target)
+            PendingStart.set(t, target)
+            val s = instance ?: return
+            if (s.sessions.allowed(s.prefs.onlySouls)) {
+                PendingStart.peek(s.sessions.surface)?.let { s.startLater(it, REQUEST_START_DELAY_MS) }
+            }
         }
     }
 }

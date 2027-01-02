@@ -25,8 +25,10 @@ internal fun CollageTool.open(p: CollageTool.Page) {
             dp(COLLAGE_SHEET_PADDING_H_DP), dp(COLLAGE_SHEET_PADDING_H_DP)
         )
     }
-    sheet = card
-    host = svc.showSheet(card) { back() }
+    // Det forrige lag lukkes her, og [closed] rydder dets ark: gem først det nye, når det er kommet på skærmen.
+    val shown = svc.showSheet(card) { back() }
+    if (!svc.collageOpen(shown)) return
+    sheet = card; host = shown
     render()
 }
 

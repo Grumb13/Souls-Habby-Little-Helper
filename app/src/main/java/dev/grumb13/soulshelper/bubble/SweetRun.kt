@@ -10,6 +10,7 @@ import dev.grumb13.soulshelper.game.SweetGiftTracker
 
 internal fun HelperService.startSweet(mem: Any?) {
     sweet = mem as? SweetGiftTracker ?: SweetGiftTracker()
+    sweet?.confirm(null)   // en pause afbryder rækken, men ikke den gemte plan
     calibration.miss()
     sweetSettling = false
     sweetLeft = 0
@@ -59,12 +60,13 @@ private fun HelperService.sweetShoot(s: Int, tr: SweetGiftTracker) {
     val search = at == null || calibration.pending || sweetMissed % SEARCH_EVERY_COVERED == 2
     val look = SweetLook(s, tr, at, search)
     val known = saved
-    capture(s, over = sweetArea(if (search) null else at), onFail = {
-        if (s == session && sweet === tr) sweetCaptureFailed(s, at == null)
-    }) { px, ox, oy ->
+    val prior = tr.heroes?.pictureSnapshot()
+    capture(s, over = sweetArea(if (search) null else at), onFail = { code ->
+        if (s == session && sweet === tr) sweetCaptureFailed(s, at == null, code)
+    }) { run, px, ox, oy ->
         val place = ShotPlace(px.width, px.height, ox, oy)
-        val frame = readSweetFrame(px, at, known, search)
-        main.post { if (s == session && sweet === tr) sweetSeen(look, frame, place) }
+        val frame = readSweetFrame(px, at, known, search, prior)
+        run.postCurrent { if (s == session && sweet === tr) sweetSeen(look, frame, place) }
     }
 }
 
@@ -91,15 +93,10 @@ private fun HelperService.sweetSeen(look: SweetLook, frame: SweetFrame, place: S
     }
 }
 
-internal fun HelperService.sweetCaptureFailed(s: Int, searching: Boolean) {
-    val repeated = ++failures >= MAX_CAPTURE_FAILURES
-    if (repeated) {
-        sweetShown = null
-        marks?.clear()
-        showHint("err", "Sweet Gift", "Screenshot failed", "Android refused the picture. Retrying")
-    }
-    val delay = if (repeated) PET_SLOW_MS else PET_MS
-    if (searching) retrySweetSearch(s, delay) else sweetNext(s, delay)
+private fun HelperService.sweetCaptureFailed(s: Int, searching: Boolean, code: Int) {
+    sweet?.confirm(null)
+    val wait = shotFailed(ToolId.SWEET, code) ?: return
+    if (searching) retrySweetSearch(s, wait) else sweetNext(s, wait)
 }
 
 internal fun HelperService.retrySweetSearch(s: Int, delay: Long = PET_MS) {

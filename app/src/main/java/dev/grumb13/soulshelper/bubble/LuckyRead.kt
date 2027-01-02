@@ -39,33 +39,32 @@ internal fun luckyFrame(px: Pixels, g: BoardGrid, recalibrate: Boolean): LuckyFr
  * Under forhåndsvisningen er felterne malet og blokkene skjult: ingen løsning (den kunne ellers fejlagtigt sige
  * "færdig").
  */
-internal fun HelperService.luckySuggestion(res: Detector.Result?, target: Int): Suggestion? =
+internal fun HelperService.luckySuggestion(
+    res: Detector.Result?, target: Int, slot: LuckyCache.Slot<LuckyTable>,
+): Suggestion? =
     res?.takeUnless { it.isPreview }?.let {
-        val values = table(target)   // indlæses første gang; tælles ikke med i beregningen
+        val values = table(slot, target)   // indlæses første gang; tælles ikke med i beregningen
         Speed.time(ToolId.LUCKY, Speed.Part.SOLVE) {
             Solver.suggest(it.mask, it.current, it.hold, target, values, it.holdUnknown)
         }
     }
 
 /**
- * Den eksakte værditabel for [target] fra assets (indlæses første gang, ~1 s). Null ved fejl: så bruges grådig
- * reserve, og der prøves igen, næste gang værktøjet startes.
+ * Den eksakte værditabel for [target] fra assets (indlæses første gang, ~1 s). [slot] er pladsen for den kørsel, der
+ * bestilte den. Null ved fejl: så bruges grådig reserve, og der prøves igen, næste gang værktøjet startes.
  */
-internal fun HelperService.table(target: Int): LuckyTable? =
-    tableCache?.takeIf { it.target == target } ?: if (tableFailed == session) null else loadTable(target)
+internal fun HelperService.table(slot: LuckyCache.Slot<LuckyTable>, target: Int): LuckyTable? =
+    lucky.get(slot, target) { loadTable(target) }
 
 @Suppress("TooGenericExceptionCaught")   // også for lidt hukommelse: værktøjet kører videre uden tabellen
 private fun HelperService.loadTable(target: Int): LuckyTable? = try {
-    tableCache = null                 // to tabeller på én gang er 10 MB for meget på en lille telefon
     val t0 = SystemClock.uptimeMillis()
     val t = Speed.time(ToolId.LUCKY, Speed.Part.LOAD) {
         assets.open(LuckyTable.asset(target)).use { LuckyTable.read(it) }
     }
     Log.i(HelperService.TAG, "table $target: ${t.states} states in ${SystemClock.uptimeMillis() - t0} ms")
-    tableCache = t
     t
 } catch (e: Throwable) {
-    tableFailed = session
     Log.w(HelperService.TAG, "table $target failed", e)
     null
 }

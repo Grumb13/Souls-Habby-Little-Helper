@@ -2,7 +2,9 @@ package dev.grumb13.soulshelper
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
@@ -75,7 +77,17 @@ private fun MainActivity.bubbleStatus(enabled: Boolean, dead: Boolean, on: Boole
 }
 
 /** Setup-listen: tilladelserne og tilstandene appen har brug for. */
-private fun MainActivity.setupChecks(enabled: Boolean, dead: Boolean): List<Check> = listOfNotNull(
+private fun MainActivity.setupChecks(enabled: Boolean, dead: Boolean): List<Check> {
+    val souls = soulsInstalled(); val battery = batteryOk()   // ét opslag til både tekst og flueben
+    return setupChecks(enabled, dead, souls, battery)
+}
+
+private fun MainActivity.setupChecks(
+    enabled: Boolean,
+    dead: Boolean,
+    souls: Boolean,
+    battery: Boolean
+): List<Check> = listOfNotNull(
     Check("Accessibility service", when {
         dead -> "Stopped by Android. Turn it off and on again"
         enabled -> "On. Reads the screen and draws hints"
@@ -92,15 +104,15 @@ private fun MainActivity.setupChecks(enabled: Boolean, dead: Boolean): List<Chec
     },
     Check(
         "Souls installed",
-        if (soulsInstalled()) "${Prefs.SOULS_PACKAGE} found" else "Not found. Install Souls to use the tools",
-        soulsInstalled(),
+        if (souls) "${Prefs.SOULS_PACKAGE} found" else "Not found. Install Souls to use the tools",
+        souls,
         null,
         null
     ),
     Check(
         "Battery: unrestricted",
-        if (batteryOk()) "Android won't stop the bubble" else "App info → Battery → Unrestricted",
-        batteryOk(),
+        if (battery) "Battery restrictions are off" else "App info → Battery → Unrestricted",
+        battery,
         "App info"
     ) {
         openAppInfo()
@@ -183,6 +195,9 @@ private fun MainActivity.aboutRows() {
             "Reads the screen and shows hints. Screenshot saves a picture only when you ask for it",
             Ui.icon(this, R.drawable.ic_shield, Ui.GREEN, INFO_ICON_SIZE)
         ),
+        Ui.row(this, "Support Souls Helper", "ko-fi.com/grumb13", Ui.button(this, "Ko-fi", "sec", small = true) {
+            open(Intent(Intent.ACTION_VIEW, Uri.parse("https://ko-fi.com/grumb13")), "Couldn't open ko-fi.com/grumb13")
+        }),
     ))
 }
 

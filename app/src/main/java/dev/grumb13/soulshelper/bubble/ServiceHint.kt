@@ -30,6 +30,7 @@ internal fun HelperService.placeHint() {
     if (h.isAttachedToWindow) runCatching { wm.updateViewLayout(h, hintLp) }
 }
 
+/** [spoken]: rådet med stedet i ord, til skærmlæsere. Uden det er der intet råd at læse op lige nu. */
 @Suppress("LongParameterList")   // kortets felter, de samme som i HintCard.show; kaldene bruger navnene
 internal fun HelperService.showHint(
     kind: String,
@@ -41,10 +42,12 @@ internal fun HelperService.showHint(
     action: String? = null,
     picture: Bitmap? = null,
     choose: HintCard.Picks? = null,
+    spoken: String? = null,
     onAction: (() -> Unit)? = null
 ) {
     val h = hint
     if (h == null || asleep) return
+    bubble?.say(spoken)
     main.removeCallbacksAndMessages(SHOT_HINT)   // et nyt kort må ikke lukkes af det gamles ur
     val buttons = action != null || choose != null
     // Ét kort i øvelsen. Knapper (fx ny tilladelse) bliver altid i den rigtige dialog.
@@ -74,4 +77,8 @@ private fun HelperService.slideIn(h: HintCard) {
     h.animate().alpha(1f).translationY(0f).setDuration(HINT_FADE_MS).start()
 }
 
-internal fun HelperService.hideHint() { hint?.visibility = View.GONE; PracticePanel.active?.reset() }
+internal fun HelperService.hideHint() {
+    hint?.visibility = View.GONE
+    bubble?.say(null)
+    PracticePanel.active?.reset()
+}

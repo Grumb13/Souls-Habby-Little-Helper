@@ -12,6 +12,7 @@ class SessionController(private val soulsPackage: String, private val ownPackage
 
     data class Window(val id: Int, val packageName: String)
 
+    /** [at] skal komme fra et ur, der også tæller dvale, ellers udløber pausen for sent. */
     data class Paused(val tool: String, val at: Long, val memory: Any?)
 
     data class Observation(
@@ -88,14 +89,22 @@ class SessionController(private val soulsPackage: String, private val ownPackage
         }
     }
 
-    fun takePaused(slot: Surface, now: Long, keepMs: Long): Paused? {
+    /** En planlagt genoptagelse må ikke forbruge pausen, før værktøjet faktisk starter. */
+    fun peekPaused(slot: Surface, now: Long, keepMs: Long): Paused? {
         val p = when (slot) {
             Surface.PRACTICE -> practicePaused
             Surface.SOULS -> realPaused
             Surface.OTHER, Surface.UNKNOWN -> null
         } ?: return null
+        if (now - p.at < keepMs) return p
         clearPaused(slot)
-        return p.takeIf { now - it.at < keepMs }
+        return null
+    }
+
+    fun takePaused(slot: Surface, now: Long, keepMs: Long): Paused? {
+        val p = peekPaused(slot, now, keepMs) ?: return null
+        clearPaused(slot)
+        return p
     }
 
     fun clearPaused(slot: Surface) {
@@ -156,6 +165,9 @@ fun SessionController.forgetPaused(tool: String, practice: Boolean) {
     if (practice) { if (practicePaused?.tool == tool) practicePaused = null }
     else if (realPaused?.tool == tool) realPaused = null
 }
+
+/** Det, værktøjer på pause har husket, på begge flader. */
+fun SessionController.pausedMemories(): List<Any> = listOfNotNull(realPaused?.memory, practicePaused?.memory)
 
 fun SessionController.clearAllPaused() {
     realPaused = null

@@ -5,13 +5,25 @@ import android.util.Log
 import dev.grumb13.soulshelper.PracticePanel
 import dev.grumb13.soulshelper.ToolId
 import dev.grumb13.soulshelper.Ui
+import dev.grumb13.soulshelper.shapeName
 import dev.grumb13.soulshelper.game.Board
 import dev.grumb13.soulshelper.game.Detector
 import dev.grumb13.soulshelper.game.Suggestion
+import dev.grumb13.soulshelper.game.Where
 
 // Lucky Puzzle: forslag og status.
 
 private const val FULL_BOARD_TILES = 25
+
+/** Rådet i ord. Navnet på blokken er det samme som på kortet, og stedet er feltet med prikken. */
+private fun luckySpoken(sug: Suggestion?): String? = when (sug) {
+    is Suggestion.Place -> if (sug.useHold) "Swap with the held block first"
+        else "Place ${Ui.shapeName(sug.shape).first} on ${Where.cell(Board.N * sug.row + sug.col, Board.N)}"
+    is Suggestion.PutInHold -> "Tap Hold to store the block"
+    is Suggestion.FlipAll -> "Claim the Round Reward, then Flip All"
+    Suggestion.Done -> "Goal reached. Claim the reward"
+    Suggestion.NoBlock, null -> null
+}
 
 /** Spillets forhåndsvisning er åben. "Choose" er kun rigtigt, når den aktuelle blok er den foreslåede. */
 internal fun HelperService.showPreviewHint(sug: Suggestion?) {
@@ -23,7 +35,10 @@ internal fun HelperService.showPreviewHint(sug: Suggestion?) {
         sug is Suggestion.FlipAll -> "Tap Cancel. Flip All is cheaper here"
         else -> null
     }
-    showHint("shape", "Lucky Puzzle", "Preview open", sub, null)
+    val here = (sug as? Suggestion.Place)?.takeIf { !it.useHold }
+    val spoken = here?.let { "Preview open. Choose only if it is on ${Where.cell(Board.N * it.row + it.col, Board.N)}" }
+        ?: sub?.let { "Preview open. $it" }
+    showHint("shape", "Lucky Puzzle", "Preview open", sub, null, spoken = spoken)
 }
 
 internal fun HelperService.showReading(at: LuckyPlace, res: Detector.Result, sug: Suggestion?) {
@@ -50,13 +65,17 @@ private fun HelperService.show(at: LuckyPlace, res: Detector.Result, sug: Sugges
             label,
             "Tap Hold to store the ${Ui.shapeName(sug.shape).first}",
             "An empty Hold gives you a free extra block",
-            sug.shape
+            sug.shape,
+            spoken = luckySpoken(sug)
         )
         is Suggestion.FlipAll -> showHint("ok", label, "Claim the Round Reward, then Flip All",
-            "About ${sug.tickets} tickets for the rest. Cheaper than placing more blocks")
+            "About ${sug.tickets} tickets for the rest. Cheaper than placing more blocks",
+            spoken = luckySpoken(sug))
         Suggestion.Done ->
-            if (at.target == FULL_BOARD_TILES) showHint("ok", label, "Board complete", "Claim the rewards")
-            else showHint("ok", label, "Goal reached", "Claim the round reward. More tiles can still finish a line")
+            if (at.target == FULL_BOARD_TILES) showHint("ok", label, "Board complete", "Claim the rewards",
+                spoken = luckySpoken(sug))
+            else showHint("ok", label, "Goal reached", "Claim the round reward. More tiles can still finish a line",
+                spoken = luckySpoken(sug))
         Suggestion.NoBlock -> showHint("spin", label, "Waiting for the next block", null)
     }
 }
@@ -73,7 +92,8 @@ private fun HelperService.showPlace(label: String, res: Detector.Result, sug: Su
         label,
         "Tap ⇌ to swap first",
         "The held $name fits better. Its tiles are shown after the swap$misread",
-        sug.shape
+        sug.shape,
+        spoken = luckySpoken(sug)
     )
     else showHint(
         "shape",
@@ -81,7 +101,8 @@ private fun HelperService.showPlace(label: String, res: Detector.Result, sug: Su
         "Place $name on the dot",
         "Flips ${sug.gain} new tile${if (sug.gain == 1) "" else "s"}$left$misread",
         sug.shape,
-        sug.gain
+        sug.gain,
+        spoken = luckySpoken(sug)
     )
 }
 
@@ -101,7 +122,8 @@ private fun HelperService.showPracticePlace(
         "shape",
         label,
         if (sug.useHold) "Swap first · held $name" else "Place $name on the dot",
-        "+${sug.gain} new tiles · $why$misread"
+        "+${sug.gain} new tiles · $why$misread",
+        spoken = luckySpoken(sug)
     )
     PracticePanel.forTool(ToolId.LUCKY)?.tiles(res.mask, sug.newCells, "$name adds ${sug.gain} new tiles")
 }

@@ -591,36 +591,46 @@ class LogicChaosTrackerSimTest {
         fun sweetGiftChaos() {
             // --- A) SweetGiftTracker chaos: EDITING -> Cancel, 1-frame glints, LOCKED -> CAN_SWAP ---
             val sgTracker = SweetGiftTracker()
+            var base: SweetGift.Board? = null
+            // Samme vej som SweetRead: bekræft brættet, og tæl først et bytte, når redigeringen er slut.
+            fun see(board: SweetGift.Board) {
+                val seen = sgTracker.confirm(board) ?: return
+                val known = base
+                if (seen.bar == SweetGift.BarState.EDITING && known != null && seen.sameAxes(known)) return
+                sgTracker.update(seen)
+                base = seen
+            }
             repeat(500 * scale()) {
-                sgTracker.reset()
+                sgTracker.reset(); base = null
                 val rg = listOf(0, 0, 1, 2, 3, 4)
                 val cg = listOf(0, 1, 1, 2, 3, 4)
                 val b0 = SweetGift.Board(
                     rg, cg, gates = 1L shl 0, golds = 1L shl 7, bar = SweetGift.BarState.CAN_SWAP
                 )
-                sgTracker.onReading(b0)
+                see(b0); see(b0)
+                assertEquals(b0, base)
                 assertEquals(2, sgTracker.swapsLeft)
 
                 // 1-frame glimt af LOCKED må IKKE låse runden!
-                sgTracker.onReading(b0.copy(bar = SweetGift.BarState.LOCKED))
+                see(b0.copy(bar = SweetGift.BarState.LOCKED))
                 assertEquals(2, sgTracker.swapsLeft)
 
                 // Gå i EDITING (2 frames) og tryk Cancel tilbage til samme bræt (2 frames): må ALDRIG brænde et bytte!
                 val editing = b0.copy(bar = SweetGift.BarState.EDITING)
-                sgTracker.onReading(editing); sgTracker.onReading(editing)
-                sgTracker.onReading(b0); sgTracker.onReading(b0)
+                see(editing); see(editing)
+                see(b0); see(b0)
                 if (sgTracker.swapsLeft != 2) sweetCancelBurns++
 
                 // Lav et reelt bytte -> skal falde til 1
                 val b1 = b0.withSwap(0, 6)
-                sgTracker.onReading(b1); sgTracker.onReading(b1)
+                see(b1); see(b1)
                 assertEquals(1, sgTracker.swapsLeft)
 
                 // Bliv låst (2 frames) -> 0, derefter ny runde med SAMME akser (CAN_SWAP 2 frames) -> gendannet til 2!
                 val locked = b1.copy(bar = SweetGift.BarState.LOCKED)
-                sgTracker.onReading(locked); sgTracker.onReading(locked)
+                see(locked); see(locked)
                 assertEquals(0, sgTracker.swapsLeft)
-                sgTracker.onReading(b0); sgTracker.onReading(b0)
+                see(b0); see(b0)
                 if (sgTracker.swapsLeft == 2) sweetLockRecoveries++
             }
         }

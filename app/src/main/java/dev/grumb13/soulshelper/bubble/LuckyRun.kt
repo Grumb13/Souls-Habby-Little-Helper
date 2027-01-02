@@ -5,6 +5,7 @@ import android.util.Log
 import dev.grumb13.soulshelper.ToolId
 import dev.grumb13.soulshelper.game.BoardGrid
 import dev.grumb13.soulshelper.game.Detector
+import dev.grumb13.soulshelper.game.LuckyTable
 import dev.grumb13.soulshelper.game.SavedGrid
 import dev.grumb13.soulshelper.game.ScanDecider
 import dev.grumb13.soulshelper.game.Suggestion
@@ -49,13 +50,14 @@ private class LuckyLook(
     val grid: BoardGrid,
     val target: Int,          // samme mål til løsning, nøgle og tekst
     val decider: ScanDecider?,
-    val epoch: Int
+    val epoch: Int,
+    val slot: LuckyCache.Slot<LuckyTable>
 )
 
 internal fun HelperService.scan() {
     val g = grid ?: return
     if (busy) scheduleScan(RETRY_MS, reset = false)
-    else scanBoard(LuckyLook(session, g, luckyGoal(), decider, touchEpoch))
+    else scanBoard(LuckyLook(session, g, luckyGoal(), decider, touchEpoch, lucky.slot))
 }
 
 private fun HelperService.scanBoard(look: LuckyLook) {
@@ -65,11 +67,11 @@ private fun HelperService.scanBoard(look: LuckyLook) {
     // Slås til med: adb shell setprop log.tag.SoulsHelper DEBUG
     if (Log.isLoggable(HelperService.TAG, Log.DEBUG))
         Log.d(HelperService.TAG, "scan tick (covered=${dec?.coveredRuns} changes=${dec?.changes})")
-    capture(look.s, onFail = { scanFailed(look.s) }) { px, ox, oy ->
+    capture(look.s, onFail = { scanFailed(look.s, it) }) { run, px, ox, oy ->
         val place = ShotPlace(px.width, px.height, ox, oy)
         val frame = luckyFrame(px, look.grid, recalibrate)
-        val sug = luckySuggestion(frame.res, look.target)
-        main.post { if (stillWanted(look)) luckySeen(look, frame, sug, place) }
+        val sug = luckySuggestion(frame.res, look.target, look.slot)
+        run.postCurrent { if (stillWanted(look)) luckySeen(look, frame, sug, place) }
         // Debug-billedet (langsomt: PNG) gemmes kun i en debug-build med DEBUG-log slået til, og først efter svaret
         // er sendt.
         val key = frame.res?.key
@@ -134,12 +136,9 @@ private fun HelperService.onReading(at: LuckyPlace, res: Detector.Result?, sug: 
     scheduleScan(step.delayMs, reset = false)
 }
 
-/** Skærmbillede mislykkedes under kørsel: prøv igen lidt senere; sig det først efter nogle gange. */
-internal fun HelperService.scanFailed(s: Int) {
-    if (s != session || grid == null) return
-    if (++failures >= MAX_CAPTURE_FAILURES) {
-        marks?.clear(); resetScanState()
-        showHint("err", "Lucky Puzzle", "Screenshot failed", "Android refused the picture. Retrying")
-    }
+/** Skærmbillede mislykkedes under kørsel: prøv igen lidt senere, eller stop ([shotFailed]). */
+private fun HelperService.scanFailed(s: Int, code: Int) {
+    if (s != session || grid == null || shotFailed(ToolId.LUCKY, code) == null) return
+    if (failures >= CapturePolicy.TELL_AFTER) resetScanState()
     scheduleScan(ScanDecider.IDLE_MS, reset = false)
 }

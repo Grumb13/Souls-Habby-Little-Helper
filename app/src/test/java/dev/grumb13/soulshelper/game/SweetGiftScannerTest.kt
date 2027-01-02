@@ -264,6 +264,8 @@ class SweetGiftScannerTest {
         val (px, g, b) = read(1080)
         val h = SweetGiftScanner.heroes(px, g, b)
         assertEquals(4, h.pics.size); assertEquals(h.size * h.size, h.pics[0].size)
+        val repeated = SweetGiftScanner.heroes(px, g, b, h)
+        org.junit.Assert.assertSame(h.pics, repeated.pics)
         val (px2, g2, b2) = read(1440)
         assertEquals(h.cells, h.locate(SweetGiftScanner.heroes(px2, g2, b2)))
         // Byt om på to af billederne i selve skærmbilledet: brættet læses ens, men præmierne er flyttet.
@@ -274,7 +276,9 @@ class SweetGiftScannerTest {
             val c = (g.y(j).toInt() + dy) * px.width + g.x(j).toInt() + dx
             argb[a] = px.argb[c]; argb[c] = px.argb[a]
         }
-        val moved = SweetGiftScanner.heroes(Pixels(px.width, px.height, argb), g, b)
+        val moved = SweetGiftScanner.heroes(Pixels(px.width, px.height, argb), g, b, h)
         assertEquals(listOf(j, i) + h.cells.drop(2), h.locate(moved))
+        org.junit.Assert.assertSame(h.pics[1], moved.pics[0])
+        org.junit.Assert.assertSame(h.pics[0], moved.pics[1])
     }
 }

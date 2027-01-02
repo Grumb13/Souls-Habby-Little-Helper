@@ -110,8 +110,10 @@ internal fun HelperService.showLayer(v: View, onBack: () -> Unit = { closeLayer(
 }
 
 internal fun HelperService.closeLayer() {
+    val gone = layer?.content
     layer?.let { runCatching { wm.removeView(it) } }
     layer = null
+    gone?.let { gameCollage.closed(it); practiceCollage.closed(it) }
     if (shouldShow()) bubble?.visibility = View.VISIBLE
     if (tool == null && bubble?.mode == BubbleView.Mode.OPEN) setMode(BubbleView.Mode.IDLE)
     collage.refresh()

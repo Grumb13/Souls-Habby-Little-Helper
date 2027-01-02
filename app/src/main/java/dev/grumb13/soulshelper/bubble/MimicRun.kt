@@ -60,23 +60,18 @@ private fun HelperService.mimicShoot(s: Int, tr: MimicTracker) {
     val search = at == null || calibration.pending || mimicCovered % SEARCH_EVERY_COVERED == 2
     val look = MimicLook(s, tr, at, search)
     val known = if (at == null) saved else null
-    capture(s, over = mimicArea(if (search) null else at), onFail = {
-        if (s == session && mimic === tr) mimicShotFailed(s, at == null)
-    }) { px, ox, oy ->
+    capture(s, over = mimicArea(if (search) null else at), onFail = { code ->
+        if (s == session && mimic === tr) mimicShotFailed(s, at == null, code)
+    }) { run, px, ox, oy ->
         val place = ShotPlace(px.width, px.height, ox, oy)
         val frame = mimicFrame(px, look, known)
-        main.post { if (s == session && mimic === tr) mimicSeen(look, frame, place) }
+        run.postCurrent { if (s == session && mimic === tr) mimicSeen(look, frame, place) }
     }
 }
 
-private fun HelperService.mimicShotFailed(s: Int, searching: Boolean) {
-    if (++failures >= MAX_CAPTURE_FAILURES) {
-        mimicShown = null
-        marks?.clear()
-        showHint("err", "Mimic Capture", "Screenshot failed", "Android refused the picture. Retrying")
-    }
-    if (searching && SystemClock.uptimeMillis() >= mimicGiveUpAt) mimicGiveUp()
-    else mimicNext(s, if (failures >= MAX_CAPTURE_FAILURES) PET_SLOW_MS else PET_MS)
+private fun HelperService.mimicShotFailed(s: Int, searching: Boolean, code: Int) {
+    val wait = shotFailed(ToolId.MIMIC, code) ?: return
+    if (searching && SystemClock.uptimeMillis() >= mimicGiveUpAt) mimicGiveUp() else mimicNext(s, wait)
 }
 
 private fun HelperService.mimicSeen(look: MimicLook, frame: MimicFrame, place: ShotPlace) {
@@ -102,6 +97,11 @@ private fun HelperService.mimicRead(look: MimicLook, seen: MimicScanner.Reading?
     val tr = look.tr
     val st = tr.onReading(seen)
     mimicCovered = if (st.phase == MimicTracker.Phase.COVERED) mimicCovered + 1 else 0
+    // En popup skjuler kun stillingen. Ved bevægelse eller rundeskift er rådet forældet.
+    if (st.phase != MimicTracker.Phase.PLAY && st.phase != MimicTracker.Phase.COVERED && mimicAsked != null) {
+        mimicRuns.cancel()
+        mimicAsked = null; mimicAdvice = null; mimicFailed = false
+    }
     if (st.phase == MimicTracker.Phase.PLAY && st != mimicAsked) {
         mimicAdvise(look.s, tr, st, place)
     }

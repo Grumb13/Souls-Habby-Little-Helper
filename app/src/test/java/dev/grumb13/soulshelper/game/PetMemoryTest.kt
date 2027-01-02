@@ -481,6 +481,36 @@ class PetMemoryTest {
         assertTrue(List(4) { run.see(board { it == 3 || it == partners[3] }) }.last().checking)
     }
 
+    /** Grænsen er 4 s: først derefter kan en ny runde være begyndt. */
+    @Test fun cardsOutOfSightAreCheckedOnlyAfterFourSeconds() {
+        val m = PetMemory()
+        assertEquals(false, m.seen(1_000L))             // første gang: der er intet at tjekke
+        assertEquals(false, m.seen(5_000L))             // præcis 4 s
+        assertTrue(m.seen(9_001L))                      // 1 ms over
+        assertEquals(false, m.seen(9_400L))             // kun én gang pr. fravær
+    }
+
+    /** To runder (spil og øvelse) må ikke arve hinandens tid. */
+    @Test fun eachMemoryKeepsItsOwnTime() {
+        val game = PetMemory(); val practice = PetMemory()
+        game.seen(1_000L)
+        assertEquals(false, practice.seen(60_000L))
+        assertEquals(false, practice.seen(60_400L))
+        assertTrue(game.seen(60_800L))
+    }
+
+    /** Låst skærm eller svigtende billeder: runden tjekkes, også når der er gået under 4 s. */
+    @Test fun doubtChecksTheRoundOnce() {
+        val run = Run()
+        run.memory.seen(1_000L)
+        run.see(board { true }); repeat(2) { run.see(board { false }) }
+        run.memory.doubt()
+        assertTrue(run.memory.seen(1_500L))
+        val s = run.see(board { false })
+        assertTrue(s.checking); assertEquals(0, s.known)
+        assertEquals(false, run.memory.seen(1_900L))
+    }
+
     @Test fun pairNumbersStayPut() {
         val run = Run()
         run.see(board { false })

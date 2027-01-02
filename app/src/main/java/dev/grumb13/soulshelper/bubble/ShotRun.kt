@@ -34,8 +34,8 @@ internal class ShotRequest(
     val session: Int,
     val onFail: (Int) -> Unit,
     val over: Rect? = null,
-    val direct: ((ScreenshotResult, Rect) -> Boolean)? = null,
-    val done: (Bitmap, Int, Int) -> Unit,
+    val direct: ((ShotRun, ScreenshotResult, Rect) -> Boolean)? = null,
+    val done: (ShotRun, Bitmap, Int, Int) -> Unit,
 )
 
 /** Ét forsøg på [req]. [tok] er optagelsens nøgle: er den skiftet, er svaret forældet. */
@@ -43,12 +43,23 @@ internal class ShotRun(
     val svc: HelperService, val req: ShotRequest, private val tok: Int, private val attempt: Int,
 ) {
     private val watch = Any()
-    var tool: ToolId? = null              // til Speed
-        private set
+    val tool: ToolId? = svc.tool          // samme måling ved bestilling og kopiering
     /** Viser de overlays igen, der blev skjult til billedet. Gør intet, hvis det er gjort. */
     var restore: () -> Unit = {}
     val mine get() = tok == svc.capToken
     val wanted get() = req.session == svc.session
+
+    // Timeout kan ramme midt i scanningen eller mens svaret venter på main.
+    val current get() = CapturePolicy.accepts(tok, svc.capToken, req.session, svc.session)
+
+    fun postCurrent(deliver: () -> Unit) {
+        svc.main.post {
+            if (current) {
+                svc.main.removeCallbacksAndMessages(watch)
+                deliver()
+            }
+        }
+    }
 
     fun start() {
         svc.main.postAtTime({ timedOut() }, watch, SystemClock.uptimeMillis() + SHOT_TIMEOUT_MS)
@@ -58,7 +69,6 @@ internal class ShotRun(
             windowChanged()
             return
         }
-        tool = svc.tool
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) shootWindow(current) else shootScreen()
     }
 
@@ -92,6 +102,7 @@ internal class ShotRun(
     }
 
     fun failed(code: Int) {
+        if (!mine) return
         Log.w(HelperService.TAG, "screenshot failed: $code")
         // For tæt på forrige billede: prøv igen, stadig busy, men kun nogle gange; ellers som en almindelig fejl.
         if (code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && wanted && attempt < MAX_SHOT_RETRIES) {
@@ -196,7 +207,7 @@ private fun ShotRun.read(shot: ScreenshotResult, gen: Int, win: AccessibilityWin
 private fun ShotRun.copy(shot: ScreenshotResult, gen: Int, win: AccessibilityWindowInfo?) {
     if (!mine || !wanted || svc.sessions.generation != gen) return
     val r = Rect().also { rr -> if (win != null) runCatching { win.getBoundsInScreen(rr) } }
-    if (req.direct != null && req.direct.invoke(shot, r)) return
+    if (req.direct != null && req.direct.invoke(this, shot, r)) return
     val hw = shot.hardwareBuffer
     val hard = Bitmap.wrapHardwareBuffer(hw, shot.colorSpace)
     val raw = try { hard?.copy(Bitmap.Config.ARGB_8888, false) } finally { hard?.recycle() }
@@ -206,7 +217,7 @@ private fun ShotRun.copy(shot: ScreenshotResult, gen: Int, win: AccessibilityWin
         svc.main.post { fail(-1) }
     } else {
         val bmp = fitted(raw, r)
-        if (wanted && mine && svc.sessions.generation == gen) req.done(bmp, r.left, r.top) else bmp.recycle()
+        if (wanted && mine && svc.sessions.generation == gen) req.done(this, bmp, r.left, r.top) else bmp.recycle()
     }
 }
 

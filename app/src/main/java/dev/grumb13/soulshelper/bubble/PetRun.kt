@@ -8,8 +8,6 @@ import dev.grumb13.soulshelper.game.SavedGrid
 
 // Pet Memory: scanningsløkken.
 
-/** Fra en rundes slutning til næste nedtælling går der mindst 8 s i spillet. */
-private const val PET_AWAY_MS = 4000L
 private const val COVERED_MAX_INTERVAL_MS = 1000L
 internal const val PET_PAIR_COUNT = 6
 
@@ -18,7 +16,6 @@ internal const val PET_PAIR_COUNT = 6
  * for kortene ligger kun åbne i de 3 sekunders nedtælling.
  */
 internal fun HelperService.startPets(mem: Any?) {
-    if (mem !is PetMemory) petSeenAt = 0L
     pets = mem as? PetMemory ?: PetMemory(); petAt = null; petCovered = 0; petShown = null; petTouchAt = 0L
     petGiveUpAt = SystemClock.uptimeMillis() + PET_WAIT_MS
     showHint(
@@ -72,31 +69,25 @@ private fun HelperService.petShoot(s: Int, mem: PetMemory) {
     val rough = isRough(at)
     val look = PetLook(s, mem, at, rough || petCovered % SEARCH_EVERY_COVERED == 2)
     val known = if (rough) saved else null
-    capture(s, over = petArea(if (look.search) null else at), onFail = {
-        if (s == session && pets === mem) petShotFailed(s, at == null)
-    }) { px, ox, oy ->
+    capture(s, over = petArea(if (look.search) null else at), onFail = { code ->
+        if (s == session && pets === mem) petShotFailed(s, at == null, code)
+    }) { run, px, ox, oy ->
         val place = ShotPlace(px.width, px.height, ox, oy)
         val frame = petFrame(px, look, known)
-        main.post { if (s == session && pets === mem) petSeen(look, frame, place) }
+        run.postCurrent { if (s == session && pets === mem) petSeen(look, frame, place) }
     }
 }
 
-private fun HelperService.petShotFailed(s: Int, searching: Boolean) {
-    if (++failures >= MAX_CAPTURE_FAILURES) {
-        petShown = null
-        marks?.clear()
-        showHint("err", "Pet Memory", "Screenshot failed", "Android refused the picture. Retrying")
-    }
-    if (searching && SystemClock.uptimeMillis() >= petGiveUpAt) petGiveUp()
-    else petNext(s, if (failures >= MAX_CAPTURE_FAILURES) PET_SLOW_MS else PET_MS)
+private fun HelperService.petShotFailed(s: Int, searching: Boolean, code: Int) {
+    val wait = shotFailed(ToolId.PETS, code) ?: return
+    if (searching && SystemClock.uptimeMillis() >= petGiveUpAt) petGiveUp() else petNext(s, wait)
 }
 
 private fun HelperService.petSeen(look: PetLook, frame: PetFrame, place: ShotPlace) {
     failures = 0
-    val now = SystemClock.uptimeMillis()
     val found = frame.found
     if (found == null) {
-        if (now < petGiveUpAt) petNext(look.s, PET_MS) else petGiveUp()
+        if (SystemClock.uptimeMillis() < petGiveUpAt) petNext(look.s, PET_MS) else petGiveUp()
         return
     }
     val g = found.grid
@@ -110,20 +101,13 @@ private fun HelperService.petSeen(look: PetLook, frame: PetFrame, place: ShotPla
         setMode(BubbleView.Mode.ACTIVE)
     }
     petAt = found
-    if (frame.cards != null) petCardsSeen(look.mem, now)
+    // elapsedRealtime tæller også dvale; uptimeMillis står stille, mens telefonen sover.
+    if (frame.cards != null && look.mem.seen(SystemClock.elapsedRealtime()))
+        Log.i(HelperService.TAG, "pets: back after a while, checking the round")
     val st = look.mem.onReading(frame.cards?.cards)
     petCovered = if (st.phase == PetMemory.Phase.COVERED) petCovered + 1 else 0
     showPets(st, found, place.x, place.y)
     petNext(look.s, petEvery(st))
-}
-
-/** Har kortene været ude af syne længe nok til, at en ny runde kan være begyndt? */
-private fun HelperService.petCardsSeen(mem: PetMemory, now: Long) {
-    if (petSeenAt > 0 && now - petSeenAt > PET_AWAY_MS) {
-        mem.resumed()
-        Log.i(HelperService.TAG, "pets: away ${now - petSeenAt} ms, checking the round")
-    }
-    petSeenAt = now
 }
 
 internal fun HelperService.petGiveUp() {

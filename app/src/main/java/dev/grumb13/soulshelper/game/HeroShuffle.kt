@@ -323,8 +323,8 @@ internal class HeroShuffle(private val onCover: () -> Unit, private val onReset:
         // Er alle spillets bytter set, kan to tomme pladser ikke være et bytte: noget ligger over kortene.
         val done = !shuffling && state.swaps == HeroTracker.usualSwaps(e.size)
         val over = if (e.any { abs(it) >= MOVED }) busy(e, now, done) else still(now, shuffling, done)
-        // Ligger kortene stille, huskes helten, uanset hvor længe spilleren venter; HelperService slukker kun
-        // optagelsen, når der ikke er noget at huske.
+        // Ligger kortene stille, huskes helten her, uanset hvor længe spilleren venter; HelperService slukker selv
+        // optagelsen efter tre minutter uden fremdrift ([HeroIdle]) og beholder et fundet svar.
         if (!over && moving && now - movedAt > limit) reset()
     }
 

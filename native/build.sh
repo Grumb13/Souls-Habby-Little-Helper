@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Bygger native/pixels.rs uden cargo og uden netværk. Argumenter: mappe til Android-udgaverne, mappe til computerens
 # (tests), og derefter de Android-udgaver, der skal bygges (arm64-v8a, armeabi-v7a, x86_64).
+# Rust-versionen står i native/rust-version og bruges også af GitHub. En anden version afvises, så den samme kode giver
+# det samme bibliotek. Ny version: ret filen, og kør alle tests. Intet hentes herfra.
 # Stier kan overskrives: SOULS_TOOLS (cache), RUSTUP_HOME, RUSTC, ANDROID_NDK_HOME/ANDROID_NDK_ROOT, SOULS_ANDROID_API.
 set -eu
 src=$(cd "$(dirname "$0")" && pwd)/pixels.rs
@@ -22,14 +24,27 @@ host_triple="$cpu-$os"
 
 if [ -z "${RUSTUP_HOME:-}" ] && [ -d "$cache/sdks/rustup" ]; then export RUSTUP_HOME="$cache/sdks/rustup"; fi
 rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
+want=$(tr -d '[:space:]' < "$(dirname "$src")/rust-version")
+rustc=
+seen=
+# Er RUSTC sat, prøves kun den.
 if [ -n "${RUSTC:-}" ]; then
-    rustc=$RUSTC
-elif [ -x "$rustup_home/toolchains/stable-$host_triple/bin/rustc" ]; then
-    rustc="$rustup_home/toolchains/stable-$host_triple/bin/rustc"
-elif command -v rustc >/dev/null 2>&1; then
-    rustc=$(command -v rustc)
+    set -- "$RUSTC" -- "$@"
 else
-    echo "build.sh: rustc blev ikke fundet. Sæt RUSTC, eller RUSTUP_HOME/SOULS_TOOLS så værktøjskæden findes." >&2
+    set -- "$rustup_home/toolchains/$want-$host_triple/bin/rustc" \
+        "$rustup_home/toolchains/stable-$host_triple/bin/rustc" "$(command -v rustc || true)" -- "$@"
+fi
+while [ "$1" != -- ]; do
+    candidate=$1
+    shift
+    if [ -n "$rustc" ] || [ -z "$candidate" ]; then continue; fi
+    version=$("$candidate" --version 2>/dev/null | sed -n 's/^rustc \([^ ]*\).*/\1/p') || version=
+    if [ "$version" = "$want" ]; then rustc=$candidate; elif [ -n "$version" ]; then seen="$seen $version"; fi
+done
+shift
+if [ -z "$rustc" ]; then
+    echo "build.sh: Rust $want blev ikke fundet (fandt:${seen:- ingen}). Kør: rustup toolchain install $want" \
+        "--target aarch64-linux-android,armv7-linux-androideabi  (eller byg med -PnoRust)" >&2
     exit 1
 fi
 
@@ -57,6 +72,12 @@ if [ -z "$clang" ]; then
 fi
 api=${SOULS_ANDROID_API:-30}
 flags=(--edition 2021 --crate-type cdylib --crate-name souls_pixels -Dwarnings -C opt-level=3 -C panic=abort -C strip=symbols -C codegen-units=1)
+
+"$rustc" -Vv
+echo "NDK: $(sed -n 's/^Pkg.Revision *= *//p' "$ndk/source.properties" 2>/dev/null || true), Android API $api"
+
+# Udgaver fra en tidligere bygning med andre valg (fx -Pemulator) må ikke ligge tilbage.
+for old in arm64-v8a armeabi-v7a x86_64; do rm -f "$android/$old/libsouls_pixels.so"; done
 
 mkdir -p "$host"
 "$rustc" "${flags[@]}" "$src" -o "$host/libsouls_pixels.so"

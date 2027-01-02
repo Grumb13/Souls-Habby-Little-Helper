@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.util.Log
 import dev.grumb13.soulshelper.ToolId
 import dev.grumb13.soulshelper.game.HeroTracker
+import dev.grumb13.soulshelper.game.PetMemory
 
 // Pause, stop og oprydning: det, et værktøj har husket, og det, der skal slippes.
 
@@ -18,6 +19,8 @@ internal fun HelperService.onSleep() {
     cancelHeroAsk()
     if (asking) stopTool()
     pause()
+    // Vinduesskiftet kan have sat pausen, før skærmen slukkede: alle huskede runder efterprøves bagefter.
+    (sessions.pausedMemories() + kept).forEach { (it as? PetMemory)?.doubt() }
     sessions.observe(-1, null, false) // samme vindue efter oplåsning skal stadig genoptage pausen
     HeroCapture.stop()
     refreshVisibility()
@@ -31,10 +34,10 @@ internal fun HelperService.onSleep() {
 internal fun HelperService.pause(slot: SessionController.Surface = sessions.surface) {
     val t = tool ?: (if (heroOld) ToolId.HERO else null) ?: return
     val mem = if (heroOld) kept else memory()
-    val table = tableCache
-    val at = SystemClock.uptimeMillis()
+    val table = lucky.slot
+    val at = SystemClock.elapsedRealtime()   // tæller også dvale
     stopTool()
-    tableCache = table                // Lucky Puzzle: et sekunds indlæsning; onTrimMemory slipper den
+    lucky.renew(table)                // Lucky Puzzle: et sekunds indlæsning; onTrimMemory slipper den
     sessions.pause(slot, SessionController.Paused(t.name, at, mem))
     Log.i(HelperService.TAG, "paused $t on $slot")
 }
@@ -60,7 +63,7 @@ internal fun HelperService.tearDown() {
     HeroCapture.stop()
     // Som stopTool: en optagelse/beregning på vej må ikke starte løkken igen bagefter.
     session++; capToken++
-    tool = null; grid = null; busy = false; tableCache = null
+    tool = null; grid = null; busy = false; lucky.clear()
     toolSurface = SessionController.Surface.UNKNOWN; practice = false
     // Glem også fronten: forbindes den samme tjeneste igen, skal spillet tælle som nyt (ventende start).
     cancelHeroAsk(); sessions.clearAllPaused(); sessions.observe(-1, null, false); sessions.clearCapture()
@@ -69,11 +72,13 @@ internal fun HelperService.tearDown() {
     petAt = null
     bingo = null
     bingoAt = null
+    bingoRuns.cancel(); mimicRuns.cancel()
     bingoAsked = -1
     bingoAdvice = null
     bingoFailed = false
     mimic = null; mimicAt = null; mimicAsked = null; mimicAdvice = null
-    sweet = null; sweetAt = null; sweetBase = null; sweetPlan = null
+    sweet = null; sweetAt = null; sweetPictures = null; sweetShown = null
+    sweetBase = null; sweetPlan = null
     snapAnim?.cancel(); snapAnim = null
     main.removeCallbacksAndMessages(null)
     runOnWorker { room.clear() }   // 10-25 MB; Android kan beholde tjenesten i hukommelsen
@@ -89,7 +94,7 @@ internal fun HelperService.stopTool() {
     cancelHeroAsk()
     sessions.clearPaused(slot)
     sessions.clearCapture()
-    kept = null; tableCache = null
+    kept = null; lucky.clear()
     stoppedByHand = false; heroOld = false; heroLast = null; heroTable = null
     toolSurface = SessionController.Surface.UNKNOWN; practice = false
     main.removeCallbacksAndMessages(START)
@@ -100,16 +105,18 @@ internal fun HelperService.stopTool() {
     petAt = null
     bingo = null
     bingoAt = null
+    bingoRuns.cancel(); mimicRuns.cancel()
     bingoAsked = -1
     bingoAdvice = null
     bingoFailed = false
     mimic = null; mimicAt = null; mimicAsked = null; mimicAdvice = null; mimicFailed = false; calibration.miss()
-    sweet = null; sweetAt = null; sweetLast = null; sweetBase = null; sweetPlan = null
+    sweet = null; sweetAt = null; sweetPictures = null; sweetShown = null
+    sweetBase = null; sweetPlan = null
     main.removeCallbacksAndMessages(SCAN)
     main.removeCallbacksAndMessages(HERO_GUARD)
     marks?.clear(); hideHint(); placeHint()
     if (layer == null) setMode(BubbleView.Mode.IDLE)
-    collage.stopped()
+    collage.toolStopped()
     runOnWorker { room.clear() }
 }
 

@@ -42,10 +42,10 @@ private fun HelperService.findBoard(t: ToolId, s: Int, attempt: Int, tries: Int)
             // næste forsøg.
             if (code == ERROR_WINDOW_CHANGED && attempt < tries) again() else failStart(t, code)
         }
-    }) { px, ox, oy ->
+    }) { run, px, ox, oy ->
         val place = ShotPlace(px.width, px.height, ox, oy)
         val seen = boardIn(px, known)
-        main.post {
+        run.postCurrent {
             when {
                 s != session -> Unit
                 seen != null -> {
@@ -76,15 +76,15 @@ private fun HelperService.boardFound(t: ToolId, seen: BoardSeen, place: ShotPlac
     )
     if (seen.keep) save(t, SavedGrid(place.width, place.height, g.x0, g.y0, g.pitch))
     setMode(BubbleView.Mode.ACTIVE)
-    val target = luckyGoal()
+    val target = luckyGoal(); val slot = lucky.slot
     if (seen.saved) {
         showHint("spin", "Lucky Puzzle", "Reading the board", null)
-        runOnWorker { table(target) }
+        runOnWorker { table(slot, target) }
         scheduleScan(0, reset = true)
     } else {
         marks?.showCalibration(g, place.x.toFloat(), place.y.toFloat())
         showHint("ok", "Lucky Puzzle · 2/3", "Board found", "25 tiles · ${"%.1f".format(g.pitch)} px apart")
-        runOnWorker { table(target) }  // forudindlæs, mens kalibreringen vises
+        runOnWorker { table(slot, target) }  // forudindlæs, mens kalibreringen vises
         scheduleScan(BOARD_FOUND_SCAN_MS, reset = true)
     }
 }

@@ -12,7 +12,6 @@ import dev.grumb13.soulshelper.ToolId
 /** Så længe efter en pause starter værktøjet selv igen, når spillet er fremme. */
 private const val PAUSE_KEEP_MS = 1_800_000L
 private const val PENDING_START_DELAY_MS = 1200L
-private const val HERO_RESUME_DELAY_MS = 400L
 private const val PAUSE_RESUME_DELAY_MS = 400L
 private const val LAYER_RETRY_MS = 400L
 
@@ -60,45 +59,43 @@ private fun HelperService.leaveSurface(obs: SessionController.Observation) {
 
 /** Kun denne flades egen pause må genoptages; spillets pause ligger urørt, mens øvelsen kører. */
 private fun HelperService.resumeOn(surface: SessionController.Surface) {
-    val p = sessions.takePaused(surface, SystemClock.uptimeMillis(), PAUSE_KEEP_MS)
-        ?.let { saved -> runCatching { ToolId.valueOf(saved.tool) }.getOrNull()?.let { it to saved.memory } }
-    val t = PendingStart.take(surface)
-    when {
-        t != null -> startLater(t, PENDING_START_DELAY_MS, surface)
-        // Optagelsen kræver et nyt ja; det spørger vi først om, når spilleren selv vil.
-        p?.first == ToolId.HERO -> { kept = p.second; resumeHeroLater(surface) }
-        p != null -> { kept = p.second; startLater(p.first, PAUSE_RESUME_DELAY_MS, surface) }
-        else -> kept = null
+    val request = PendingStart.peek(surface)
+    if (request != null) {
+        startLater(request, PENDING_START_DELAY_MS)
+        return
     }
+    val saved = sessions.peekPaused(surface, SystemClock.elapsedRealtime(), PAUSE_KEEP_MS) ?: return
+    resumeLater(surface, saved)
 }
 
-private fun HelperService.resumeHeroLater(surface: SessionController.Surface) {
+/** Vent på selve starten. Et hurtigt vinduesskift efterlader den oprindelige pause på dens egen flade. */
+private fun HelperService.resumeLater(surface: SessionController.Surface, saved: SessionController.Paused) {
     val s = session
     main.removeCallbacksAndMessages(START)
     main.postAtTime({
-        val here = s == session && sessions.surface == surface && shouldShow()
-        val free = layer == null && tool == null && !heroAsk
-        if (here && free) resumeHero()
-    }, START, SystemClock.uptimeMillis() + HERO_RESUME_DELAY_MS)
+        if (s != session || sessions.surface != surface || !shouldShow() || tool != null || heroAsk) return@postAtTime
+        val now = SystemClock.elapsedRealtime()
+        if (sessions.peekPaused(surface, now, PAUSE_KEEP_MS) !== saved) return@postAtTime
+        if (layer != null) { resumeLater(surface, saved); return@postAtTime }
+        val t = runCatching { ToolId.valueOf(saved.tool) }.getOrNull() ?: return@postAtTime
+        if (t == ToolId.HERO) {
+            // Kun det gemte svar; en ny optagelse kræver samtykke.
+            kept = sessions.takePaused(surface, now, PAUSE_KEEP_MS)?.memory
+            resumeHero()
+        } else {
+            kept = saved.memory
+            startTool(t)   // begin() rydder først pausen efter canStart()
+        }
+    }, START, SystemClock.uptimeMillis() + PAUSE_RESUME_DELAY_MS)
 }
 
-/** Vælger spilleren selv et værktøj imens, falder den ventede start væk (se [startTool]). */
-internal fun HelperService.startLater(
-    t: ToolId,
-    delay: Long,
-    target: SessionController.Surface = SessionController.Surface.UNKNOWN
-) {
+/** En ny bestilling erstatter den gamle. Handler bruger uptime, men fristen tæller også dvale. */
+internal fun HelperService.startLater(request: PendingStart.Request, delay: Long) {
     main.removeCallbacksAndMessages(START)
     main.postAtTime({
-        val current = sessions.surface
-        // En start fra appen er bundet til den flade, spilleren bad om (Souls eller øvelse).
-        if (target != SessionController.Surface.UNKNOWN && current != target) {
-            PendingStart.set(t, target)
-            return@postAtTime
-        }
-        // Et åbent lag (vifte, ark, guidekort) må ikke dækkes af et værktøj, der starter under det.
-        if (layer != null) { startLater(t, LAYER_RETRY_MS, target); return@postAtTime }
-        if (sessions.allowed(prefs.onlySouls)) startTool(t) else PendingStart.set(t, target)
+        if (PendingStart.peek(sessions.surface) !== request || !shouldShow()) return@postAtTime
+        if (layer != null) { startLater(request, LAYER_RETRY_MS); return@postAtTime }
+        startTool(request.tool)
     }, START, SystemClock.uptimeMillis() + delay)
 }
 

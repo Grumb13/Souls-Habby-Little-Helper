@@ -62,16 +62,11 @@ object SweetGiftScanner {
     }
 
     /** De fire guldpræmier på et aflæst Golden Board: udklip til kortet og et groft aftryk til at følge dem med. */
-    fun heroes(px: Pixels, at: SweetGiftGrid, board: SweetGift.Board): SweetHeroes {
+    fun heroes(px: Pixels, at: SweetGiftGrid, board: SweetGift.Board, prior: SweetHeroes? = null): SweetHeroes {
         val s = px.small(WIDTH)
         val g = down(at, s.factor)
         val cells = (0 until SweetGift.CELLS).filter { board.golds and SweetGift.bit(it) != 0L }
         val size = (2f * PIC_HALF * at.scale).toInt().coerceIn(1, minOf(px.width, px.height))
-        val pics = cells.map { i ->
-            val x0 = (at.x(i) - size / 2f).toInt().coerceIn(0, px.width - size)
-            val y0 = (at.y(i) - size / 2f).toInt().coerceIn(0, px.height - size)
-            IntArray(size * size) { px[x0 + it % size, y0 + it / size] or ALPHA_MASK }
-        }
         val step = 2f * PRINT_HALF * g.scale / PRINT_GRID
         val prints = cells.map { i ->
             val l = g.x(i) - PRINT_HALF * g.scale; val t = g.y(i) - PRINT_HALF * g.scale
@@ -80,6 +75,11 @@ object SweetGiftScanner {
                 val y = t + it / CHANNELS / PRINT_GRID * step
                 s.mean(it % CHANNELS, x, y, x + step, y + step)
             }
+        }
+        val pics = prior?.matchingPictures(size, prints, cells) ?: cells.map { i ->
+            val x0 = (at.x(i) - size / 2f).toInt().coerceIn(0, px.width - size)
+            val y0 = (at.y(i) - size / 2f).toInt().coerceIn(0, px.height - size)
+            IntArray(size * size) { px[x0 + it % size, y0 + it / size] or ALPHA_MASK }
         }
         return SweetHeroes(size, pics, prints, cells)
     }

@@ -107,6 +107,25 @@ class SessionControllerTest {
         assertTrue(c.generation > before)
     }
 
+    @Test fun interruptedResumeKeepsTheOriginalRoundAndDeadline() {
+        val c = controller()
+        val saved = SessionController.Paused("PETS", 1_000L, Any())
+        c.pause(Surface.SOULS, saved)
+        c.observe(1, souls, false)
+        assertTrue(c.peekPaused(Surface.SOULS, 2_000L, 60_000L) === saved)
+        c.observe(2, other, false)
+        c.observe(3, souls, false)
+        assertTrue(c.peekPaused(Surface.SOULS, 2_200L, 60_000L) === saved)
+        assertNull(c.peekPaused(Surface.SOULS, 61_000L, 60_000L))
+        assertTrue(c.pausedMemories().isEmpty())
+    }
+
+    @Test fun pendingStartExpiresEvenWhileWaitingForTheLayerToClose() {
+        val request = PendingStart.Request(dev.grumb13.soulshelper.ToolId.PETS, Surface.SOULS, 1_000L)
+        assertFalse(request.expired(120_999L))
+        assertTrue(request.expired(121_000L))
+    }
+
     @Test fun practicePauseNeverConsumesTheRealPausedSession() {
         val c = controller()
         c.observe(1, souls, false)
@@ -151,6 +170,25 @@ class SessionControllerTest {
         c.forgetPaused("COLLAGE", practice = false)
         assertNull(c.takePaused(Surface.SOULS, 3_000L, 60_000L))
         assertEquals("practice", c.takePaused(Surface.PRACTICE, 3_000L, 60_000L)!!.memory)
+    }
+
+    @Test fun pauseIsKeptForJustUnderThirtyMinutes() {
+        val keep = 1_800_000L
+        for ((away, kept) in listOf(keep - 1 to true, keep to false, keep + 1 to false)) {
+            val c = controller()
+            c.pause(Surface.SOULS, SessionController.Paused("PETS", 1_000L, "pets"))
+            assertEquals("$away ms", kept, c.takePaused(Surface.SOULS, 1_000L + away, keep) != null)
+        }
+    }
+
+    @Test fun pausedMemoriesCoverBothSurfaces() {
+        val c = controller()
+        assertEquals(emptyList<Any>(), c.pausedMemories())
+        c.pause(Surface.SOULS, SessionController.Paused("PETS", 1L, "game"))
+        c.pause(Surface.PRACTICE, SessionController.Paused("PETS", 2L, "practice"))
+        assertEquals(listOf<Any>("game", "practice"), c.pausedMemories())
+        c.pause(Surface.SOULS, SessionController.Paused("LUCKY", 3L, null))
+        assertEquals(listOf<Any>("practice"), c.pausedMemories())
     }
 
     @Test fun knownWindowSurvivesAMomentWithoutFocus() {

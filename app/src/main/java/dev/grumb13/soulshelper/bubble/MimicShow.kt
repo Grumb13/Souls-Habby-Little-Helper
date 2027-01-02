@@ -9,6 +9,7 @@ import dev.grumb13.soulshelper.game.Mimic
 import dev.grumb13.soulshelper.game.MimicGrid
 import dev.grumb13.soulshelper.game.MimicScanner
 import dev.grumb13.soulshelper.game.MimicTracker
+import dev.grumb13.soulshelper.game.Where
 
 // Mimic Capture: forslag og status.
 
@@ -65,8 +66,9 @@ private fun HelperService.mimicBomb(a: Mimic.Advice, label: String) {
             "≈$percent % chance · depends on where it jumps"
         }
     }
-    val kind = if (a.chance != 1f && mimic?.trust == true) "err" else "ok"
-    showHint(kind, label, "Bomb the marked tile", sub)
+    val unsure = a.chance != 1f && mimic?.trust == true
+    val spoken = (if (unsure) "Not sure: bomb " else "Bomb ") + Where.mimic(a.cell)
+    showHint(if (unsure) "err" else "ok", label, "Bomb the marked tile", sub, spoken = spoken)
 }
 
 /** Vis kort, hvad der blev målt, så spilleren kan se, at det ligger rigtigt. */
@@ -80,21 +82,25 @@ internal fun HelperService.mimicCalibrated(s: Int, f: MimicScanner.Found, place:
 
 internal fun HelperService.mimicAdvise(s: Int, tr: MimicTracker, st: MimicTracker.State, place: ShotPlace) {
     mimicAsked = st; mimicAdvice = null; mimicFailed = false
-    val trust = tr.trust
+    val jumps = "${tr.asUsual}/${tr.unusual}"
+    val trust = tr.trust; val run = mimicRuns.order()
     runOnSolver {
         val t0 = SystemClock.uptimeMillis()
         var failed = false
         val a = try {
-            Mimic.advise(st.open, st.at, st.bombs, trust) { s != session || mimicAsked != st }
+            Mimic.advise(st.open, st.at, st.bombs, trust) {
+                s != session || mimicAsked != st || !mimicRuns.isLatest(run)
+            }
         } catch (e: OutOfMemoryError) { Log.w(HelperService.TAG, "mimic: out of memory", e); failed = true; null }
         if (a != null) Speed.add(ToolId.MIMIC, Speed.Part.SOLVE, (SystemClock.uptimeMillis() - t0) * NANOS_PER_MILLI)
         Log.i(
             HelperService.TAG,
-            "mimic: at=${st.at} bombs=${st.bombs} jumps=${tr.asUsual}/${tr.unusual} advice=$a in " +
+            "mimic: at=${st.at} bombs=${st.bombs} jumps=$jumps advice=$a in " +
                 "${SystemClock.uptimeMillis() - t0} ms"
         )
         main.post {
-            if (s != session || mimic !== tr || mimicAsked != st) return@post
+            // Et afbrudt svar er også uden råd og må ikke vises som "ingen vej".
+            if (s != session || mimic !== tr || !mimicRuns.isLatest(run)) return@post
             // Samme stilling ville løbe tør igen: vent på, at den ændrer sig.
             mimicFailed = failed
             mimicAdvice = if (failed) null else a ?: Mimic.Advice(-1, 0, 0f, 0, 0L)

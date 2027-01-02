@@ -8,23 +8,27 @@ private const val PENDING_MS = 120_000L
 
 /** En start fra appen, der venter på, at den rigtige flade kommer frem. Kun main-tråden. */
 internal object PendingStart {
-    private data class Pending(val tool: ToolId, val at: Long, val surface: SessionController.Surface)
-    private var pending: Pending? = null
+    // Fristen følger bestillingen gennem dvale, vinduesskift og ventetid på åbne menuer.
+    class Request(val tool: ToolId, val surface: SessionController.Surface, private val at: Long) {
+        fun expired(now: Long) = now - at >= PENDING_MS
+    }
 
-    fun set(t: ToolId, surface: SessionController.Surface = SessionController.Surface.UNKNOWN) {
-        pending = Pending(t, SystemClock.uptimeMillis(), surface)
+    private var pending: Request? = null
+
+    fun set(t: ToolId, surface: SessionController.Surface) {
+        pending = Request(t, surface, SystemClock.elapsedRealtime())
     }
 
     fun clear(t: ToolId? = null) {
         if (t == null || pending?.tool == t) pending = null
     }
 
-    fun take(surface: SessionController.Surface): ToolId? {
+    fun peek(surface: SessionController.Surface): Request? {
         val p = pending ?: return null
-        val old = SystemClock.uptimeMillis() - p.at >= PENDING_MS
+        val old = p.expired(SystemClock.elapsedRealtime())
         // En start, der hører til den anden flade, ligger urørt til den flade kommer frem.
         val here = p.surface == SessionController.Surface.UNKNOWN || p.surface == surface
-        if (old || here) pending = null
-        return if (!old && here) p.tool else null
+        if (old) pending = null
+        return if (!old && here) p else null
     }
 }

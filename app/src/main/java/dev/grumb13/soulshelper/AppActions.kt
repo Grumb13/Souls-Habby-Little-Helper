@@ -62,11 +62,14 @@ internal fun MainActivity.openAppInfo() {
 }
 
 /** Nogle telefoner mangler siden; det må ikke vælte appen. */
-internal fun MainActivity.open(i: Intent) {
+internal fun MainActivity.open(
+    i: Intent,
+    failureMessage: String = "Couldn't open this page. Find it in Android Settings"
+) {
     runCatching {
         startActivity(i)
     }.onFailure {
-        Toast.makeText(this, "Couldn't open this page. Find it in Android Settings", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, failureMessage, Toast.LENGTH_LONG).show()
     }
 }
 

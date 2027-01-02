@@ -174,6 +174,7 @@ class CollageTool(internal val svc: HelperService, internal val practice: Boolea
     internal var dragging = false
     internal var pending = 0L                         // billedet, der er ved at blive gemt
     internal var saving = false
+    private var running = false                       // startet og ikke stoppet siden
     internal var problem: Pair<String, String>? = null
     internal var shared = false                       // delemenuen er åben: vis collagen igen bagefter
     internal val exported = HashMap<String, List<Uri>>()   // det, der ligger i Galleri, så Del og Gem ikke giver to ens
@@ -200,7 +201,15 @@ class CollageTool(internal val svc: HelperService, internal val practice: Boolea
         sessions.next(); pending = 0; confirmStartOver = false
         thumbs.clear(); picturesButton = null
         PracticePanel.forTool(ToolId.COLLAGE)?.visibility = View.VISIBLE; land()
-        bar?.let { runCatching { svc.wm.removeView(it) } }; bar = null; host = null; sheet = null
+        bar?.let { runCatching { svc.wm.removeView(it) } }; bar = null; running = false
+        dropSheet()
+    }
+
+    /** Laget [v] er lukket. Var det vores ark, slippes dets visninger; forløbet og billederne røres ikke. */
+    fun closed(v: View) { if (v === host) dropSheet() }
+
+    private fun dropSheet() {
+        host = null; sheet = null; dragging = false
         slotImages.clear(); pictureView = null; pictureSlot = null; preview = null
     }
 
@@ -217,21 +226,19 @@ class CollageTool(internal val svc: HelperService, internal val practice: Boolea
 
     /** Værktøjet kører nu (også igen efter en pause): vis bjælken. */
     fun started() {
-        problem = null; confirmStartOver = false
+        running = true; problem = null; confirmStartOver = false
         if (shared && taken > 0) { shared = false; open(Page.COLLAGE) } else { shared = false; refresh() }
     }
 
+    /** Et værktøj er stoppet. Kun en collage, der har kørt, har et forløb at afslutte og filer at rydde op i. */
+    fun toolStopped() { if (running || pending != 0L) stopped() else refresh() }
+
     fun stopped() {
+        running = false
         // [saving] bliver stående: filen skrives færdig, og svaret rydder op (se [export]).
         sessions.next(); pending = 0; confirmStartOver = false
         state.cancelRetake(); problem = null; land()
-        if (!svc.collageOpen(host)) {
-            thumbs.clear()
-            slotImages.clear()
-            pictureView = null
-            pictureSlot = null
-            preview = null
-        }
+        if (!svc.collageOpen(host)) thumbs.clear()
         refresh(); clean(state)
     }
 

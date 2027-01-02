@@ -159,6 +159,21 @@ class MimicTest {
         see(o, to, 9, 1); see(o, to, 8, 5); assertEquals(8, t.state.bombs)
     }
 
+    @Test fun onlyFiveEqualCountsInARowCorrectTheBombs() {
+        val t = MimicTracker(); val open = first and Mimic.bit(41).inv(); val at = 24
+        fun see(c: Int?, n: Int = 1) { repeat(n) { t.onReading(MimicScanner.Reading(open, at, c)) } }
+        see(6, 2); assertEquals(6, t.state.bombs)
+        for (c in listOf(5, 4, 5, 7, 4)) see(c)
+        assertEquals("fem forskellige fejl", 6, t.state.bombs)
+        see(6); see(5, 4); t.onReading(null); see(5)
+        assertEquals("ikke hen over et manglende bræt", 6, t.state.bombs)
+        see(6); see(5, 4); see(null); see(5)
+        assertEquals("ikke hen over en ulæselig tæller", 6, t.state.bombs)
+        see(5, 3); assertEquals(6, t.state.bombs)
+        see(5); assertEquals("fem ens i træk", 5, t.state.bombs)
+        see(5, 5); assertEquals("rettes kun én gang", 5, t.state.bombs)
+    }
+
     @Test fun realBoardHasASafePlan() {
         val a = Mimic.advise(first, 24)
         println("mimic: rigtig plade $a")

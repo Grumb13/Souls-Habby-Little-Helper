@@ -36,7 +36,11 @@ object Bingo {
     /** Spilmål: flest bingoer (standard til missioner) eller størst chance for 4-bingo hovedpræmie-kisten. */
     enum class Goal { MOST_BINGOS, CHEST_4 }
 
-    /** Åbn [cell]; [expected] er forventet antal bingoer ([Goal.MOST_BINGOS]) eller chance for 4+ ([Goal.CHEST_4]). */
+    /**
+     * Åbn [cell]; [expected] er forventet antal bingoer ([Goal.MOST_BINGOS]) eller chance for 4+ ([Goal.CHEST_4]).
+     * Et lille tillæg afgør lige gode felter, og linjer over fire tæller næsten ikke med. Regnet over alle brætter
+     * rykker det chancen højst 0,04 procentpoint og gennemsnittet højst 0,2 bingo.
+     */
     data class Advice(val cell: Int, val expected: Float)
 
     /**

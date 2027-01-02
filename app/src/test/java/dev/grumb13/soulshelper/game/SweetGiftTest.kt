@@ -4,6 +4,7 @@ import java.util.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -210,20 +211,70 @@ class SweetGiftTest {
         assertEquals("ny runde med samme akser", 2, t.update(b))
     }
 
-    @Test fun oneMisreadNumberChangesNothing() {
-        val b = SweetGift.Board(
-            listOf(0, 0, 1, 2, 3, 4),
-            listOf(0, 1, 2, 2, 3, 4),
-            mask(3 to 1, 4 to 1),
-            mask(0 to 0, 1 to 1, 2 to 2, 5 to 5)
-        )
+    @Test fun noSecondSwapOnAnUnconfirmedCounter() {
         val t = SweetGiftTracker()
-        repeat(3) { assertEquals(2, t.onReading(b.copy(swapsLeft = 2))) }
-        assertEquals("ét forkert tal", 2, t.onReading(b.copy(swapsLeft = 1)))
-        assertEquals("ulæseligt tal", 2, t.onReading(b))
-        assertEquals(2, t.onReading(b.copy(swapsLeft = 2)))
-        t.onReading(b.copy(swapsLeft = 1))
-        assertEquals("læst to gange", 1, t.onReading(b.copy(swapsLeft = 1)))
+        val one = counted.copy(swapsLeft = 1)
+        assertNull(t.confirm(one))
+        assertEquals(1, t.see(counted))
+        assertFalse(t.counted)
+        assertEquals(1, t.see(one))
+        assertEquals(1, t.see(one))
+        assertTrue(t.counted)
+        val two = counted.copy(swapsLeft = 2)
+        assertEquals(1, t.see(two))
+        assertEquals(2, t.see(two))
+        repeat(2) { t.see(counted.copy(bar = SweetGift.BarState.LOCKED)) }
+        assertEquals(0, t.budget)
+        repeat(2) { t.see(counted) }
+        assertFalse(t.counted)
+        assertEquals(1, t.budget)
+    }
+
+    @Test fun interruptedOrMovedBoardNeedsFreshConfirmation() {
+        val t = SweetGiftTracker()
+        val a = listOf(1, 2); val b = listOf(2, 1)
+        assertNull(t.confirm(counted, a))
+        assertNull(t.confirm(null))
+        assertNull(t.confirm(counted, a))
+        assertNull(t.confirm(counted, b))
+        assertEquals(counted, t.confirm(counted, b))
+    }
+
+    private val counted = SweetGift.Board(
+        listOf(0, 0, 1, 2, 3, 4),
+        listOf(0, 1, 2, 2, 3, 4),
+        mask(3 to 1, 4 to 1),
+        mask(0 to 0, 1 to 1, 2 to 2, 5 to 5)
+    )
+
+    private fun SweetGiftTracker.see(b: SweetGift.Board?): Int {
+        confirm(b)?.let { update(it) }
+        return budget
+    }
+
+    @Test fun theServicePathNeedsTheSameNumberTwice() {
+        val t = SweetGiftTracker()
+        val two = counted.copy(swapsLeft = 2); val one = counted.copy(swapsLeft = 1)
+        repeat(3) { t.see(two) }
+        assertEquals("ét forkert tal", 2, t.see(one))
+        t.see(counted)
+        assertEquals("ikke hen over et ulæseligt tal", 2, t.see(one))
+        t.see(null)
+        assertEquals("ikke hen over et manglende bræt", 2, t.see(one))
+        t.see(counted.copy(bar = SweetGift.BarState.EDITING))
+        assertEquals("ikke hen over en redigering", 2, t.see(one))
+        assertEquals("to i træk", 1, t.see(one))
+        assertEquals("ulæseligt tal er ikke nul", 1, t.see(counted))
+    }
+
+    @Test fun aNumberBelongsToOneBoard() {
+        val t = SweetGiftTracker(); val one = counted.copy(swapsLeft = 1)
+        assertNull("første aflæsning", t.observeSwaps(one))
+        assertEquals("startet midt i runden", 1, t.observeSwaps(one))
+        assertNull("nye akser", t.observeSwaps(one.copy(rowGroups = listOf(4, 0, 1, 2, 3, 0))))
+        assertNull("tilbage igen", t.observeSwaps(one))
+        t.reset()
+        assertNull("ny runde", t.observeSwaps(one))
     }
 
     private val golden = SweetGift.Board(
@@ -295,6 +346,22 @@ class SweetGiftTest {
         assertEquals(2, t.update(b))
         assertEquals(1, t.update(b, shifted = true))
         assertEquals(1, t.update(b))
+    }
+
+    @Test fun cachedPicturesFollowTheNewCellOrderWithoutChangingTheFavorite() {
+        val cells = listOf(3, 9, 20, 30)
+        val h = heroes(cells, listOf(10, 80, 150, 220))
+        h.choose(1)
+        val swapped = listOf(10, 220, 150, 80).map { v -> IntArray(12) { v } }
+        val cache = h.pictureSnapshot()
+        h.moveTo(listOf(3, 30, 20, 9))
+        for (prior in listOf(cache, h.pictureSnapshot())) {
+            val pics = prior.matchingPictures(1, swapped, cells)!!
+            assertTrue(pics[1] === h.pics[3] && pics[3] === h.pics[1])
+            assertNull(prior.matchingPictures(2, swapped, cells))
+            assertNull(prior.matchingPictures(1, List(4) { IntArray(12) }, cells))
+        }
+        assertEquals(30, h.pickCell)
     }
 
     @Test fun picturesAreFollowedWhenTheyMove() {

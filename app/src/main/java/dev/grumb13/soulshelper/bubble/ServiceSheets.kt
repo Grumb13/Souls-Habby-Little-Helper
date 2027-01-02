@@ -12,6 +12,9 @@ import dev.grumb13.soulshelper.Event
 import dev.grumb13.soulshelper.R
 import dev.grumb13.soulshelper.Ui
 import dev.grumb13.soulshelper.Ui.dp
+import dev.grumb13.soulshelper.eventRow
+import dev.grumb13.soulshelper.opacityRow
+import dev.grumb13.soulshelper.toolList
 
 // Guidekortet og arket med værktøjer og indstillinger.
 

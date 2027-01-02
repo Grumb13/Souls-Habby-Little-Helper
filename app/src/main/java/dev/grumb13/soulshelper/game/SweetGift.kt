@@ -280,6 +280,18 @@ class SweetHeroes(val size: Int, val pics: List<IntArray>, private val prints: L
     var asked = false
         private set
 
+    /** Tag placeringerne med fra main. moveTo erstatter listen; pixeldata ændres aldrig. */
+    internal fun pictureSnapshot() = SweetHeroes(size, pics, prints, cells)
+
+    /** Genbrug kun sikre billeder, og returnér dem i den nye scannings rækkefølge. */
+    internal fun matchingPictures(size: Int, samples: List<IntArray>, positions: List<Int>): List<IntArray>? {
+        if (size != this.size) return null
+        val order = match(samples, positions) ?: return null
+        if (order.indices.any { dist(prints[it], samples[order[it]]) > SAME }) return null
+        if (order.indices.all { order[it] == it }) return pics
+        return samples.indices.map { pics[order.indexOf(it)] }
+    }
+
     val pickCell get() = if (pick < 0) -1 else cells[pick]
 
     fun choose(i: Int) { require(i in -1 until pics.size); pick = i; asked = true }
@@ -291,17 +303,20 @@ class SweetHeroes(val size: Int, val pics: List<IntArray>, private val prints: L
      * prøves
      * samlet, så et skær over ét billede ikke kan bytte om på dem. Ligner to hinanden, regnes de for at ligge stille.
      */
-    fun locate(now: SweetHeroes): List<Int>? {
+    fun locate(now: SweetHeroes): List<Int>? = match(now.prints, now.cells)?.map { now.cells[it] }
+
+    /** Indeks i den nye aflæsning for hver af de oprindelige præmier. */
+    private fun match(samples: List<IntArray>, positions: List<Int>): IntArray? {
         val n = prints.size
-        if (now.prints.size != n) return null
+        if (samples.size != n || positions.size != n) return null
         val cost = Array(n) { a ->
-            FloatArray(n) { b -> dist(prints[a], now.prints[b]) + if (cells[a] == now.cells[b]) 0f else MOVE }
+            FloatArray(n) { b -> dist(prints[a], samples[b]) + if (cells[a] == positions[b]) 0f else MOVE }
         }
-        var best = Float.MAX_VALUE; var at: List<Int>? = null
+        var best = Float.MAX_VALUE; var at: IntArray? = null
         val order = IntArray(n)
         fun go(a: Int, used: Int, sum: Float) {
             if (sum >= best) return
-            if (a == n) { best = sum; at = order.map { now.cells[it] }; return }
+            if (a == n) { best = sum; at = order.copyOf(); return }
             for (b in 0 until n) if (used and (1 shl b) == 0) {
                 order[a] = b
                 go(a + 1, used or (1 shl b), sum + cost[a][b])
@@ -354,47 +369,59 @@ class SweetGiftTracker {
     private var committedGolds: Long = 0L
     private var pendingBoard: SweetGift.Board? = null
     private var pendingRuns: Int = 0
-    /** Det sidst aflæste antal bytter; gælder først, når det er læst to gange. */
-    private var lastRead: Int? = null
+    private var pendingCells: List<Int>? = null
+
+    /** Et ekstra bytte må først påvirke første træk, når tallet er bekræftet. */
+    val budget get() = if (counted) swapsLeft else minOf(1, swapsLeft)
+    /** Den seneste aflæsning med et læseligt antal bytter. Tallet gælder først, når det er læst to gange i træk. */
+    private var counting: SweetGift.Board? = null
 
     fun reset() {
-        lastRead = null; planned = null; heroes = null
+        counting = null; planned = null; heroes = null
         counted = false
         swapsLeft = SweetGift.MAX_SWAPS
         lastBoard = null
         committedGates = 0L
         committedGolds = 0L
-        pendingBoard = null
+        pendingBoard = null; pendingCells = null
         pendingRuns = 0
     }
 
     /**
-     * Kræver 2 ens aflæsninger i træk (som BingoTracker/MimicTracker) før en tilstandsændring bekræftes,
-     * så et 1-frame glimt aldrig brænder et bytte eller låser runden.
+     * Tallet på bjælken bekræftes for sig: flimrer det, må det hverken holde brættet tilbage eller selv slå igennem.
+     * Kaldes præcis én gang pr. aflæsning, også når brættet mangler. Svaret er tallet, når det er læst to gange i træk
+     * på samme bræt, ellers null (ukendt, ikke nul).
      */
-    fun onReading(board: SweetGift.Board?): Int {
+    fun observeSwaps(board: SweetGift.Board?): Int? {
+        val now = board?.takeIf { it.bar == SweetGift.BarState.CAN_SWAP && it.swapsLeft != null }
+        val sure = now != null && now == counting
+        counting = now
+        return if (sure) now?.swapsLeft else null
+    }
+
+    /** Bræt og præmieplacering skal være stabile. Et ulæseligt tal afbryder kun talrækken. */
+    fun confirm(board: SweetGift.Board?, cells: List<Int>? = null): SweetGift.Board? {
+        val number = observeSwaps(board)
         if (board == null) {
-            pendingBoard = null; pendingRuns = 0
-        } else {
-            // Tallet bekræftes for sig: flimrer det, må det hverken holde brættet tilbage eller selv slå igennem.
-            val read = board.swapsLeft
-            val sure = if (lastBoard == null || read == lastRead) read else null
-            if (read != null) lastRead = read
-            val key = board.copy(swapsLeft = null)
-            if (key == pendingBoard) pendingRuns++ else { pendingBoard = key; pendingRuns = 1 }
-            if (lastBoard == null || pendingRuns >= 2) return update(board.copy(swapsLeft = sure))
+            pendingBoard = null; pendingCells = null; pendingRuns = 0
+            return null
         }
-        return swapsLeft
+        val key = board.copy(swapsLeft = null)
+        if (key == pendingBoard && cells == pendingCells) pendingRuns++ else {
+            pendingBoard = key; pendingCells = cells; pendingRuns = 1
+        }
+        return if (pendingRuns >= need(key)) key.copy(swapsLeft = number) else null
     }
 
     /**
      * Opdaterer tilstand ud fra nyt bekræftet bræt og returnerer estimerede resterende bytter (0..2).
-     * [shifted]: to guldpræmier har byttet plads. Det er også et bytte, selv om brættet ser ens ud.
+     * Antallet i [board] skal være bekræftet ([observeSwaps]). [shifted]: to guldpræmier har byttet plads. Det er også
+     * et bytte, selv om brættet ser ens ud.
      */
     fun update(board: SweetGift.Board, shifted: Boolean = false): Int {
         val prev = lastBoard
         val sameAxes = prev != null && board.sameAxes(prev)
-        if (!sameAxes) counted = false
+        if (!sameAxes || prev?.bar == SweetGift.BarState.LOCKED || swapsLeft == 0) counted = false
         if (board.swapsLeft != null || board.bar == SweetGift.BarState.LOCKED) counted = true
         when {
             !sameAxes -> resetAxes(board)

@@ -88,7 +88,8 @@ private const val SWEET_EDIT_BUTTON_TEXT_SIZE_REF = 15f
 private const val SWEET_LIMIT_BAR_OFFSET = 0.5f
 private const val SWEET_LIMIT_BAR_HALF_W = 2.75f
 private const val SWEET_LIMIT_BAR_HALF_H_REF = 17f
-private const val SWEET_LIMIT_BAR_COLOUR = 0xFF5C4436.toInt()
+// Lysstyrke 98 som i spillet (94-104); under 80 tror scanneren, at bjælken er trykket ned, og læser ikke tallet.
+private const val SWEET_LIMIT_BAR_COLOUR = 0xFF765D4C.toInt()
 private const val SWEET_LIMIT_LABEL_OFFSET = 0.9f
 private const val SWEET_DIGIT_START_OFFSET = 1.4f
 private const val SWEET_DIGIT_DX_REF = 14f
@@ -125,7 +126,8 @@ private class SweetBenchView(ctx: Context, private val onStatus: (String) -> Uni
         0xFF9A5A28.toInt(),
         0xFFF6F1EA.toInt(),
         0xFF35231E.toInt(),
-        0xFFC02424.toInt(),
+        // Tydeligt fra den brune; ligner to kager hinanden for meget, afviser scanneren brættet.
+        0xFFC8203C.toInt(),
         0xFF6E9A3A.toInt(),
         0xFFE8B838.toInt()
     )

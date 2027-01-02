@@ -26,6 +26,7 @@ import dev.grumb13.soulshelper.Event
 import dev.grumb13.soulshelper.R
 import dev.grumb13.soulshelper.Ui
 import dev.grumb13.soulshelper.Ui.dp
+import dev.grumb13.soulshelper.bannerCard
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -194,10 +195,15 @@ class OrbitWheelView(
     // Samme pille som før hjulet: banneret i fuld højde, ingen ramme, og hele baggrunden fader ud
     // væk fra orben (Ui.bannerCard). Højre skærmkant tegnes spejlvendt, så faden peger væk fra navet.
     internal val capsuleBgs: List<Drawable> = events.map { ev ->
-        Ui.bannerCard(ctx, ev.banner, CARD_BG, PILL_H_DP / 2f, fadeStart = 0.24f, fadeEnd = 0.62f, bgFadeFrom = 0.62f)
+        Ui.bannerCard(ctx, ev.banner, CARD_BG, PILL_H_DP / 2f, fadeStart = 0.24f, fadeEnd = 0.62f,
+            bgFadeFrom = 0.62f, bufferWidth = ceil(ctx.dp(PILL_WIDTH_DP)).toInt())
     }
-    internal val chipBgs: List<Drawable> = events.map {
-        Ui.bannerCard(ctx, null, CARD_BG, CHIP_H_DP / 2f, bgFadeFrom = 0.55f)
+    internal val chipBgs: List<Drawable> by lazy {
+        // Skriften er først sat efter init. Reservér plads til hele navnet, selv når det afkortes.
+        events.map { ev ->
+            val full = chipPaint.measureText(ev.name) + ctx.dp(WHEEL_CHIP_PAD_H_DP + CHIP_FADE_WIDTH_DP)
+            Ui.bannerCard(ctx, null, CARD_BG, CHIP_H_DP / 2f, bgFadeFrom = 0.55f, bufferWidth = ceil(full).toInt())
+        }
     }
     internal val bannerW: List<Float> = events.map { ev ->
         ev.banner?.let { val b = Ui.bitmap(ctx, it); ctx.dp(PILL_H_DP) * b.width / b.height.toFloat() } ?: 0f
@@ -407,4 +413,3 @@ class OrbitWheelView(
         private const val CARD_BG = 0xF2181832.toInt()   // samme mørke baggrund som de gamle piller
     }
 }
-
